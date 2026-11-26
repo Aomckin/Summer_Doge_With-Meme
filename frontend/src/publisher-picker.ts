@@ -4,6 +4,8 @@ import { newPostId } from "./publisher-autosave";
 import type { MemeImageResponse, MemePageSize, MemeResponse, PostItem, PostSummary, VaultSummary } from "./types";
 import { escapeHtml } from "./ui";
 
+export type GalleryDestination = { postId: number } | { newTitle: string };
+
 type PickerOptions = {
   source?: never;
   single?: boolean;
@@ -14,7 +16,7 @@ type PickerOptions = {
   source: readonly MemeResponse[];
   single?: never;
   drafts: PostSummary[];
-  submit(items: PostItem[], postId: number): Promise<void>;
+  submit(items: PostItem[], destination: GalleryDestination): Promise<void>;
 };
 
 export function publisherMessage(error: unknown): string {
@@ -37,27 +39,45 @@ export class PublisherPicker {
   constructor(private readonly vaults: () => VaultSummary[], private readonly currentVault: () => number | undefined) {
     this.dialog.className = "settings-dialog publisher-picker";
     this.dialog.setAttribute("aria-label", "选取帖文图片");
-    this.dialog.innerHTML = `<div class="publisher-shell">
-      <header class="publisher-bar"><h2 data-picker-title>选图</h2><button type="button" class="icon-button" data-picker-close aria-label="关闭选图">×</button></header>
-      <form class="publisher-bar" data-picker-search>
-        <label>仓库 <select name="vault"></select></label>
-        <label>搜索方式 <select name="search-mode"><option value="keyword">关键词</option><option value="semantic">语义</option></select></label>
-        <label>查询 <input type="search" name="q" maxlength="500" autocomplete="off"></label>
-        <button type="submit" class="button button-secondary">搜索</button>
-      </form>
-      <div class="publisher-picker-results" data-picker-results aria-label="搜索结果"></div>
-      <footer class="publisher-picker-footer">
-        <div class="publisher-bar">
-          <label>每页素材 <select name="picker-page-size">${memePageSizeOptions}</select></label>
-          <span data-picker-count role="status"></span>
+    this.dialog.innerHTML = `<div class="publisher-shell settings-shell publisher-picker-shell">
+      <header class="publisher-bar publisher-heading settings-header">
+        <div class="publisher-title-group">
+          <h2 data-picker-title>选图</h2>
+          <p class="publisher-subtitle" data-picker-subtitle>支持跨仓库、跨页多选，已在本帖或其他帖文使用过的图片会标记提醒。</p>
         </div>
-        <nav class="pagination" data-picker-pages aria-label="选图分页"></nav>
-        <div class="publisher-bar">
-          <label data-picker-destination>添加到 <select name="destination"></select></label>
-          <button type="button" class="button button-primary" data-picker-confirm>添加所选图片</button>
+        <button type="button" class="icon-button" data-picker-close aria-label="关闭选图">×</button>
+      </header>
+      <div class="publisher-picker-body">
+        <form class="publisher-picker-search" data-picker-search>
+          <label class="publisher-field-inline"><span>仓库</span><select name="vault"></select></label>
+          <label class="publisher-field-inline"><span>搜索方式</span><select name="search-mode"><option value="keyword">关键词</option><option value="semantic">语义</option></select></label>
+          <label class="publisher-field-grow"><span>查询</span><input type="search" name="q" maxlength="500" autocomplete="off"></label>
+          <button type="submit" class="button button-secondary">搜索</button>
+        </form>
+        <div class="publisher-picker-toolbar">
+          <div class="publisher-bar">
+            <span class="publisher-count-pill" data-picker-count role="status">已选 0 张</span>
+            <button type="button" class="button button-ghost" data-picker-select-page>全选本页</button>
+            <button type="button" class="button button-ghost" data-picker-clear>清空已选</button>
+          </div>
+          <label class="publisher-field-inline" data-picker-page-size-field><span>每页素材</span><select name="picker-page-size">${memePageSizeOptions}</select></label>
         </div>
-        <p class="form-error" data-picker-error role="alert" hidden></p>
-      </footer>
+        <div class="publisher-picker-results" data-picker-results aria-label="搜索结果"></div>
+        <footer class="publisher-picker-footer">
+          <nav class="pagination" data-picker-pages aria-label="选图分页"></nav>
+          <div class="publisher-picker-commit">
+            <div class="publisher-picker-destination" data-picker-destination>
+              <label class="publisher-field-inline"><span>添加到</span><select name="destination"></select></label>
+              <label class="publisher-field-grow" data-picker-new-title-wrap hidden>
+                <span>新帖文标题</span>
+                <input type="text" name="new-post-title" maxlength="255" placeholder="新帖文标题（可留空）">
+              </label>
+            </div>
+            <button type="button" class="button button-primary" data-picker-confirm>添加所选图片</button>
+          </div>
+          <p class="form-error" data-picker-error role="alert" hidden></p>
+        </footer>
+      </div>
     </div>`;
     document.body.append(this.dialog);
     this.dialog.addEventListener("close", () => {
@@ -86,10 +106,12 @@ export class PublisherPicker {
       if (!button || this.busy) return;
       if (button.hasAttribute("data-picker-close")) this.dialog.close();
       if (button.hasAttribute("data-page")) this.goToPage(Number(button.dataset.page));
+      if (button.hasAttribute("data-picker-select-page")) this.selectVisible();
+      if (button.hasAttribute("data-picker-clear")) this.clearSelected();
       if (button.hasAttribute("data-picker-confirm")) void this.submit();
     });
     this.dialog.addEventListener("change", event => {
-      const field = event.target as HTMLInputElement;
+      const field = event.target as HTMLInputElement | HTMLSelectElement;
       if (field.name === "vault") {
         const wasSemantic = this.semanticMode;
         this.syncSearchControls();
@@ -105,14 +127,16 @@ export class PublisherPicker {
           this.pageSize = size;
           void this.load(1);
         }
+      } else if (field.name === "destination") {
+        this.syncDestinationControls();
+      } else if (field.name === "post-image" && field instanceof HTMLInputElement) {
+        const item = this.visible.get(Number(field.value));
+        if (!item) return;
+        if (this.options?.single) this.selected.clear();
+        if (field.checked) this.selected.set(item.meme_image_id, item);
+        else this.selected.delete(item.meme_image_id);
+        this.renderCount();
       }
-      if (field.name !== "post-image") return;
-      const item = this.visible.get(Number(field.value));
-      if (!item) return;
-      if (this.options?.single) this.selected.clear();
-      if (field.checked) this.selected.set(item.meme_image_id, item);
-      else this.selected.delete(item.meme_image_id);
-      this.renderCount();
     });
   }
 
@@ -134,13 +158,40 @@ export class PublisherPicker {
     const vault = this.vaults().find(item => item.id === this.vaultId);
     semantic.hidden = semantic.disabled = vault?.capabilities?.semanticSearch !== true;
     if (semantic.disabled) mode.value = "keyword";
-    this.node<HTMLInputElement>('input[name="q"]').placeholder = this.semanticMode ? "描述想找的图片" : "搜索素材";
+    this.node<HTMLInputElement>('input[name="q"]').placeholder = this.semanticMode ? "描述想找的图片" : "搜索素材标题、描述或标签";
+  }
+
+  private syncDestinationControls(): void {
+    const isSource = Boolean(this.options?.source);
+    const destination = this.node<HTMLSelectElement>('select[name="destination"]');
+    const newWrap = this.node("[data-picker-new-title-wrap]");
+    newWrap.hidden = !isSource || destination.value !== "__new__";
   }
 
   private goToPage(value: number): void {
     if (this.loading || this.busy || !this.totalPages) return;
     const page = clampPage(value, this.totalPages);
     if (page !== this.page) void this.load(page);
+  }
+
+  private selectVisible(): void {
+    if (this.loading || this.busy || this.options?.single || this.visible.size === 0) return;
+    for (const [id, item] of this.visible.entries()) {
+      this.selected.set(id, item);
+    }
+    for (const checkbox of this.dialog.querySelectorAll<HTMLInputElement>('input[name="post-image"]')) {
+      checkbox.checked = true;
+    }
+    this.renderCount();
+  }
+
+  private clearSelected(): void {
+    if (this.busy || this.selected.size === 0) return;
+    this.selected.clear();
+    for (const input of this.dialog.querySelectorAll<HTMLInputElement>('input[name="post-image"]')) {
+      input.checked = false;
+    }
+    this.renderCount();
   }
 
   open(options: PickerOptions): void {
@@ -150,7 +201,12 @@ export class PublisherPicker {
     this.query = "";
     this.page = 1;
     this.totalPages = 0;
-    this.node("[data-picker-title]").textContent = options.single ? "替换图片" : "选取帖文图片";
+    this.node("[data-picker-title]").textContent = options.single
+      ? "替换图片"
+      : (options.source ? "添加到帖文" : "选取帖文图片");
+    this.node("[data-picker-subtitle]").textContent = options.single
+      ? "选择 1 张新图片替换当前条目，原有逐图文案会保留。"
+      : (options.source ? "挑选要加入帖文的图片（多图素材可精确选择子图）。" : "支持跨仓库、跨页多选，已在本帖或其他帖文使用过的图片会标记提醒。");
     const search = this.node<HTMLFormElement>("[data-picker-search]");
     search.hidden = Boolean(options.source);
     search.reset();
@@ -161,10 +217,25 @@ export class PublisherPicker {
     if (current !== undefined && availableVaults.some(vault => vault.id === current)) vaultSelect.value = String(current);
     this.syncSearchControls();
     this.node<HTMLSelectElement>('select[name="picker-page-size"]').value = String(this.pageSize);
+    this.node("[data-picker-page-size-field]").hidden = Boolean(options.source && options.source.length <= 24);
+    this.node("[data-picker-select-page]").hidden = Boolean(options.single);
+    this.node("[data-picker-clear]").hidden = Boolean(options.single);
+
+    const destinationWrap = this.node("[data-picker-destination]");
     const destination = this.node<HTMLSelectElement>('select[name="destination"]');
-    destination.replaceChildren(...(options.source ? options.drafts : [])
-      .map(post => new Option(post.title || "未命名帖文", String(post.id))));
-    destination.closest<HTMLElement>("label")!.hidden = !options.source;
+    const newTitleInput = this.node<HTMLInputElement>('input[name="new-post-title"]');
+    newTitleInput.value = "";
+    if (options.source) {
+      const draftOptions = options.drafts.map(post => new Option(post.title || "未命名帖文", String(post.id)));
+      destination.replaceChildren(...draftOptions, new Option("+ 新建帖文并添加", "__new__"));
+      destination.value = options.drafts.length ? String(options.drafts[0].id) : "__new__";
+    } else {
+      destination.replaceChildren();
+    }
+    destinationWrap.hidden = !options.source;
+    this.syncDestinationControls();
+
+    this.node<HTMLButtonElement>("[data-picker-confirm]").textContent = options.single ? "确认替换" : "添加所选图片";
     this.dialog.showModal();
     void this.load(1);
   }
@@ -191,7 +262,7 @@ export class PublisherPicker {
           total_pages: Math.ceil(options.source.length / this.pageSize) };
       } else if (this.semanticMode) {
         if (!this.query) {
-          results.textContent = "输入自然语言描述，搜索相关图片。";
+          results.innerHTML = '<div class="publisher-picker-empty">输入自然语言描述后点击「搜索」，即可按语义挑选相关图片。</div>';
           this.page = 1;
           this.totalPages = 0;
           return;
@@ -211,7 +282,7 @@ export class PublisherPicker {
       const groups = response.items.flatMap(meme => meme.images.map(image => this.option(
         meme, image, Boolean(options.single), existingImageIds?.has(image.id) === true, otherImageIds?.has(image.id) === true,
       )));
-      results.innerHTML = groups.join("") || "<p>没有找到可选图片</p>";
+      results.innerHTML = groups.join("") || '<div class="publisher-picker-empty">没有找到可选图片</div>';
     } catch (error) {
       if (request.signal.aborted || this.request !== request || !this.dialog.open) return;
       this.totalPages = 0;
@@ -242,16 +313,22 @@ export class PublisherPicker {
       ? (inOtherPosts ? "本帖及其他帖文已用" : "已在本帖")
       : (inOtherPosts ? "已在其他帖文" : "");
     return `<label class="publisher-choice"${badge ? ` title="${badge}"` : ""}>
-      <img src="${escapeHtml(image.thumbnail_url ?? image.image_url)}" alt="" loading="lazy">
-      ${badge ? `<span class="publisher-choice-badge" role="img" aria-label="${badge}"></span>` : ""}
-      <span><input type="${single ? "radio" : "checkbox"}" name="post-image" value="${image.id}" ${this.selected.has(image.id) ? "checked" : ""}>
-      ${escapeHtml(label)}</span>
+      <div class="publisher-choice-media">
+        <img src="${escapeHtml(image.thumbnail_url ?? image.image_url)}" alt="" loading="lazy">
+        ${badge ? `<span class="publisher-choice-badge" role="img" aria-label="${badge}"></span>` : ""}
+      </div>
+      <span class="publisher-choice-label">
+        <input type="${single ? "radio" : "checkbox"}" name="post-image" value="${image.id}" ${this.selected.has(image.id) ? "checked" : ""}>
+        <span>${escapeHtml(label)}</span>
+      </span>
     </label>`;
   }
 
   private renderCount(): void {
     this.node("[data-picker-count]").textContent = `已选 ${this.selected.size} 张`;
     this.node<HTMLButtonElement>("[data-picker-confirm]").disabled = this.busy || this.loading || this.selected.size === 0;
+    this.node<HTMLButtonElement>("[data-picker-select-page]").disabled = this.busy || this.loading || this.visible.size === 0;
+    this.node<HTMLButtonElement>("[data-picker-clear]").disabled = this.busy || this.selected.size === 0;
   }
 
   private setError(message: string): void {
@@ -271,8 +348,11 @@ export class PublisherPicker {
     try {
       const items = [...this.selected.values()];
       if (options.source) {
-        const postId = Number(this.node<HTMLSelectElement>('select[name="destination"]').value);
-        await options.submit(items, postId);
+        const destinationValue = this.node<HTMLSelectElement>('select[name="destination"]').value;
+        const destination: GalleryDestination = destinationValue === "__new__"
+          ? { newTitle: this.node<HTMLInputElement>('input[name="new-post-title"]').value.trim() }
+          : { postId: Number(destinationValue) };
+        await options.submit(items, destination);
       } else {
         await options.submit(items);
       }

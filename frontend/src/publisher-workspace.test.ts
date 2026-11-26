@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, publisherApi } from "./api";
 import { PublisherAutosave } from "./publisher-autosave";
-import { PublisherWorkspace } from "./publisher-workspace";
+import { formatPublisherBytes, PublisherWorkspace } from "./publisher-workspace";
 import type { CaptionResponse, MemeResponse, PostContent, PostDraft, PostItem, PublishAttempt, PublisherInfo, VaultSummary } from "./types";
 
 function image(index: number, caption = `文案 ${index}\n第二行`): PostItem {
@@ -50,6 +50,10 @@ function click(action: string): void {
   query<HTMLButtonElement>(`[data-publisher-action="${action}"]`).click();
 }
 
+function switchTab(tab: "compose" | "preview" | "delivery"): void {
+  query<HTMLButtonElement>(`[data-workspace-tabs] [data-tab="${tab}"]`).click();
+}
+
 function input(selector: string, value: string): void {
   const field = query<HTMLInputElement>(selector);
   field.value = value;
@@ -87,10 +91,12 @@ describe("Publisher Workspace", () => {
     const selected = () => query<HTMLElement>("[data-posts] [aria-current]").dataset.id;
 
     await workspace.open();
+    expect(query("[data-post-count]").textContent).toBe("2 篇");
     query<HTMLButtonElement>('[data-posts] [data-id="2"]').click();
     await vi.waitFor(() => expect(selected()).toBe("2"));
     expect(sidebar()).toEqual(["1", "2"]);
     input('input[name="title"]', "第二篇更新");
+    expect(query('[data-char-count="title"]').textContent).toBe("5 / 255");
     click("save");
     await vi.waitFor(() => expect(query('[data-posts] [data-id="2"] strong').textContent).toBe("第二篇更新"));
     expect(sidebar()).toEqual(["1", "2"]);
@@ -114,16 +120,23 @@ describe("Publisher Workspace", () => {
       return structuredClone(saved);
     });
     await workspace.open();
+    expect(query(".publisher-item-index").textContent).toBe("#01");
+    expect(query(".publisher-item-source").textContent).toBe("素材 1");
     query("[data-drag-handle]").dispatchEvent(new Event("dragstart", { bubbles: true }));
-    document.querySelectorAll("[data-post-item]")[24].dispatchEvent(new Event("drop", { bubbles: true }));
+    const targetRow = document.querySelectorAll("[data-post-item]")[24];
+    targetRow.dispatchEvent(new Event("dragover", { bubbles: true, cancelable: true }));
+    expect(targetRow.classList.contains("is-drag-over")).toBe(true);
+    targetRow.dispatchEvent(new Event("drop", { bubbles: true }));
+    expect(targetRow.classList.contains("is-drag-over")).toBe(false);
     expect(query<HTMLTextAreaElement>('textarea[name="caption"]').value).toBe("文案 2\n第二行");
     expect([...document.querySelectorAll<HTMLTextAreaElement>('textarea[name="caption"]')].at(-1)?.value).toBe("文案 1\n第二行");
     const field = query<HTMLTextAreaElement>('textarea[name="caption"]');
     field.focus();
     input('textarea[name="caption"]', "新的第一条\n<不作为 HTML>");
-    click("preview");
+    switchTab("preview");
     expect(query("[data-post-preview] figcaption").textContent).toBe("新的第一条\n<不作为 HTML>");
     expect(query("[data-post-preview] img").getAttribute("src")).toBe("/image-2.png");
+    switchTab("compose");
     field.focus();
     await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 1500 });
     expect(document.activeElement).toBe(field);
@@ -145,7 +158,7 @@ describe("Publisher Workspace", () => {
     } as MemeResponse;
     await workspace.addFromGallery([meme]);
     query<HTMLInputElement>('input[name="post-image"][value="2"]').click();
-    expect([...query<HTMLSelectElement>('select[name="destination"]').options].map(option => option.value)).toEqual(["1"]);
+    expect([...query<HTMLSelectElement>('select[name="destination"]').options].map(option => option.value)).toEqual(["1", "__new__"]);
     query<HTMLButtonElement>("[data-picker-confirm]").click();
     await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(1));
     expect(append.mock.calls[0][1]).toEqual([{ id: expect.any(String), meme_id: 7, meme_image_id: 2, caption: "" }]);
@@ -153,13 +166,33 @@ describe("Publisher Workspace", () => {
     expect(query<HTMLDialogElement>(".publisher-workspace").open).toBe(false);
   });
 
-  it("directs gallery users to the workspace when no post exists", async () => {
+  it("creates a new post directly from gallery when no post exists", async () => {
+    const created = makeDraft([image(2)]);
+    created.title = "新合集";
     vi.spyOn(publisherApi, "list").mockResolvedValue([]);
-    const create = vi.spyOn(publisherApi, "create");
-    await workspace.addFromGallery([]);
-    expect(document.body.textContent).toContain("请先在帖文工作台新建");
-    expect(query<HTMLDialogElement>('[aria-label="选取帖文图片"]').open).toBe(false);
-    expect(create).not.toHaveBeenCalled();
+    const create = vi.spyOn(publisherApi, "create").mockResolvedValue(created);
+    const meme = {
+      id: 7, title: "多图素材", image_count: 2,
+      images: [1, 2].map(id => ({ id, position: id - 1, image_url: `/image-${id}.png`, thumbnail_url: null })),
+    } as MemeResponse;
+    await workspace.addFromGallery([meme]);
+    expect(query<HTMLDialogElement>('[aria-label="选取帖文图片"]').open).toBe(true);
+    expect(query<HTMLSelectElement>('select[name="destination"]').value).toBe("__new__");
+    expect(query("[data-picker-new-title-wrap]").hasAttribute("hidden")).toBe(false);
+    input('input[name="new-post-title"]', "新合集");
+    query<HTMLButtonElement>("[data-picker-select-page]").click();
+    expect(query("[data-picker-count]").textContent).toBe("已选 2 张");
+    query<HTMLButtonElement>("[data-picker-clear]").click();
+    expect(query("[data-picker-count]").textContent).toBe("已选 0 张");
+    query<HTMLInputElement>('input[name="post-image"][value="2"]').click();
+    query<HTMLButtonElement>("[data-picker-confirm]").click();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith({
+      title: "新合集",
+      intro_text: "",
+      outro_text: "",
+      items: [{ id: expect.any(String), meme_id: 7, meme_image_id: 2, caption: "" }],
+    });
   });
 
   it("reuses library pagination and submitted semantic queries while keeping selections across pages", async () => {
@@ -300,13 +333,15 @@ describe("Publisher Workspace", () => {
     const update = vi.spyOn(publisherApi, "update").mockImplementation(async (_id, revision, body) => merged(draft, body, revision + 1));
 
     await workspace.open();
-    click("preview");
+    switchTab("preview");
     expect(list).not.toHaveBeenCalled();
+    switchTab("compose");
     const row = queryAll("[data-post-item]")[1];
     const field = row.querySelector<HTMLTextAreaElement>("textarea")!;
     row.querySelector<HTMLButtonElement>('[data-publisher-action="choose-caption"]')!.click();
     await vi.waitFor(() => expect(queryAll("[data-saved-caption-results] button")).toHaveLength(2));
     expect(list).toHaveBeenCalledWith(45, expect.any(AbortSignal));
+    expect(query("[data-saved-caption-source]").textContent).toContain("素材 2");
     expect(query("[data-saved-caption-results] small").textContent).toContain("群聊 · 吐槽");
     expect(query("[data-saved-caption-results] img")).toBeNull();
     const choice = queryAll<HTMLButtonElement>("[data-saved-caption-results] button")[1];
@@ -316,6 +351,7 @@ describe("Publisher Workspace", () => {
     expect(query<HTMLDialogElement>(".publisher-caption-picker").open).toBe(false);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe(savedCaption.content);
+    switchTab("preview");
     expect(queryAll("[data-post-preview] figcaption")[1].textContent).toBe(savedCaption.content);
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledOnce(), { timeout: 1500 });
@@ -356,9 +392,15 @@ describe("Publisher Workspace", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("starts Xiaoheihe QR login from Publisher management and reflects the CLI result", async () => {
+  it("starts Xiaoheihe QR login from Publisher management and formats byte limits cleanly", async () => {
     vi.spyOn(publisherApi, "plugins").mockResolvedValue([
-      mock, { ...mock, plugin_id: "xiaoheihe", name: "小黑盒 CLI", qr_session_saved: false },
+      mock, {
+        ...mock,
+        plugin_id: "xiaoheihe",
+        name: "小黑盒 CLI",
+        limits: { max_images: 30, max_image_bytes: 10 * 1024 * 1024, max_package_bytes: 100 * 1024 * 1024 },
+        qr_session_saved: false,
+      },
     ]);
     const begin = vi.spyOn(publisherApi, "beginXiaoheiheLogin").mockResolvedValue({
       id: "test-login", status: "waiting", qr_png: "cXItcG5n", message: null,
@@ -367,17 +409,90 @@ describe("Publisher Workspace", () => {
       id: "test-login", status: "succeeded", qr_png: null, message: "扫码登录成功。",
     });
     await workspace.open(true);
-    expect(query("[data-xiaoheihe-session]").textContent).toBe("尚未登录小黑盒");
+    expect(query("[data-workspace-plugins]").textContent).toContain("最多 30 张图 · 单图 ≤ 10 MB · 图片合计 ≤ 100 MB");
+    expect(query("[data-xiaoheihe-session]").textContent).toContain("尚未登录小黑盒");
     expect(queryAll('[data-publisher-action="xiaoheihe-login"]')).toHaveLength(1);
     click("xiaoheihe-login");
-    const image = query<HTMLImageElement>("[data-xiaoheihe-qr]");
-    await vi.waitFor(() => expect(image.getAttribute("src")).toBe("data:image/png;base64,cXItcG5n"));
+    const qrImage = query<HTMLImageElement>("[data-xiaoheihe-qr]");
+    await vi.waitFor(() => expect(qrImage.getAttribute("src")).toBe("data:image/png;base64,cXItcG5n"));
     expect(begin).toHaveBeenCalledOnce();
-    expect(image.hidden).toBe(false);
-    await vi.waitFor(() => expect(query("[data-xiaoheihe-session]").textContent).toBe("已登录小黑盒"), { timeout: 2000 });
+    expect(qrImage.hidden).toBe(false);
+    await vi.waitFor(() => expect(query("[data-xiaoheihe-session]").textContent).toContain("已登录小黑盒"), { timeout: 2000 });
     expect(status).toHaveBeenCalledWith("test-login", expect.any(AbortSignal));
-    expect(image.hidden).toBe(true);
-    expect(image.hasAttribute("src")).toBe(false);
+    expect(qrImage.hidden).toBe(true);
+    expect(qrImage.hasAttribute("src")).toBe(false);
+  });
+
+  it("uses inline confirmation instead of window.confirm for delete and remote_draft actions", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const draft = makeDraft([image(1)]);
+    const xhh: PublisherInfo = {
+      ...mock,
+      plugin_id: "xiaoheihe",
+      name: "小黑盒 CLI",
+      capabilities: ["image_text", "remote_draft"],
+      limits: { max_images: 2, max_image_bytes: 5 * 1024 * 1024, max_package_bytes: null },
+    };
+    const attempt: PublishAttempt = {
+      id: "10000000-0000-4000-8000-000000000009", post_id: 1, revision: 1, plugin_id: "xiaoheihe", plugin_version: "1",
+      action: "remote_draft", retry_of: null, status: "remote_draft", external_post_id: "p-1", external_url: null,
+      error_code: null, error_message: null, download_url: null, created_at: draft.created_at,
+      started_at: null, finished_at: null,
+    };
+    vi.spyOn(publisherApi, "list").mockResolvedValue([draft]);
+    vi.spyOn(publisherApi, "get").mockResolvedValue(draft);
+    vi.spyOn(publisherApi, "plugins").mockResolvedValue([xhh]);
+    vi.spyOn(publisherApi, "attempts").mockResolvedValueOnce([]).mockResolvedValue([attempt]);
+    const run = vi.spyOn(publisherApi, "run").mockResolvedValue(attempt);
+    const remove = vi.spyOn(publisherApi, "remove").mockResolvedValue();
+
+    await workspace.open();
+    await vi.waitFor(() => expect(query("[data-workspace-limit]").textContent).toContain("小黑盒 CLI 上限 1/2"));
+    switchTab("delivery");
+    const target = query<HTMLSelectElement>('[name="target"]');
+    target.value = "xiaoheihe";
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(query("[data-target-info]").textContent).toContain("最多 2 张图");
+    click("run");
+    await vi.waitFor(() => expect(query("[data-confirm-bar]").hasAttribute("hidden")).toBe(false));
+    expect(run).not.toHaveBeenCalled();
+    click("confirm-accept");
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+
+    click("delete");
+    expect(query("[data-confirm-bar]").hasAttribute("hidden")).toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+    click("confirm-cancel");
+    expect(query("[data-confirm-bar]").hasAttribute("hidden")).toBe(true);
+    click("delete");
+    click("confirm-accept");
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(1, 1));
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows plugin image limit warning when draft exceeds plugin max_images", async () => {
+    const draft = makeDraft([image(1), image(2), image(3)]);
+    const xhh: PublisherInfo = {
+      ...mock,
+      plugin_id: "xiaoheihe",
+      name: "小黑盒 CLI",
+      capabilities: ["image_text", "remote_draft"],
+      limits: { max_images: 2, max_image_bytes: null, max_package_bytes: null },
+    };
+    vi.spyOn(publisherApi, "list").mockResolvedValue([draft]);
+    vi.spyOn(publisherApi, "get").mockResolvedValue(draft);
+    vi.spyOn(publisherApi, "plugins").mockResolvedValue([xhh]);
+    vi.spyOn(publisherApi, "attempts").mockResolvedValue([]);
+
+    await workspace.open();
+    await vi.waitFor(() => expect(query("[data-workspace-limit]").classList.contains("is-warning")).toBe(true));
+    expect(query("[data-workspace-limit]").textContent).toContain("超出 小黑盒 CLI 上限 (3/2)");
+    expect(query("[data-compose-limit-note]").classList.contains("is-warning")).toBe(true);
+    switchTab("delivery");
+    const target = query<HTMLSelectElement>('[name="target"]');
+    target.value = "xiaoheihe";
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(query("[data-target-info]").textContent).toContain("已超过 小黑盒 CLI 的 2 张限制");
   });
 
   it("offers a guarded retry only for a legacy small-black-box draft without a receipt", async () => {
@@ -396,6 +511,7 @@ describe("Publisher Workspace", () => {
     vi.spyOn(publisherApi, "attempts").mockResolvedValueOnce([latest, legacy]).mockResolvedValue([knownId, latest, legacy]);
     const run = vi.spyOn(publisherApi, "run").mockResolvedValue(latest);
     await workspace.open();
+    switchTab("delivery");
     const buttons = queryAll<HTMLButtonElement>('[data-publisher-action="retry"]');
     expect(buttons).toHaveLength(2);
     expect(buttons[0].textContent).toBe("核对后重试");
@@ -420,6 +536,7 @@ describe("Publisher Workspace", () => {
     vi.spyOn(publisherApi, "attempts").mockResolvedValueOnce([]).mockResolvedValue([{ ...attempt, status: "prepared" }]);
     const run = vi.spyOn(publisherApi, "run").mockResolvedValue(attempt);
     await workspace.open();
+    switchTab("delivery");
     const target = query<HTMLSelectElement>('[name="target"]');
     expect([...target.options].map(option => option.value)).toEqual(["", "mock"]);
     target.value = "mock";
@@ -430,6 +547,15 @@ describe("Publisher Workspace", () => {
     await vi.waitFor(() => expect(query("[data-publisher-history]").textContent).toContain("已在本地准备"));
     expect(run).toHaveBeenCalledWith(1, expect.objectContaining({ action: "prepare", plugin_id: "mock", revision: 1 }));
     expect(query("[data-publisher-history]").textContent).not.toContain("平台已确认发布");
+  });
+});
+
+describe("formatPublisherBytes", () => {
+  it("formats bytes into human-readable units", () => {
+    expect(formatPublisherBytes(512)).toBe("512 B");
+    expect(formatPublisherBytes(1536)).toBe("1.5 KB");
+    expect(formatPublisherBytes(10 * 1024 * 1024)).toBe("10 MB");
+    expect(formatPublisherBytes(2 * 1024 * 1024 * 1024)).toBe("2 GB");
   });
 });
 

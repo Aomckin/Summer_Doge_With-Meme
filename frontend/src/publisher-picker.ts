@@ -6,16 +6,26 @@ import { escapeHtml } from "./ui";
 
 export type GalleryDestination = { postId: number } | { newTitle: string };
 
+export interface PickerImageMarkers {
+  existingImageIds?: ReadonlySet<number>;
+  otherImageIds?: ReadonlySet<number>;
+}
+
 type PickerOptions = {
   source?: never;
+  drafts?: never;
   single?: boolean;
   existingImageIds?: ReadonlySet<number>;
   otherImageIds?: ReadonlySet<number>;
+  resolveMarkers?: never;
   submit(items: PostItem[]): void | Promise<void>;
 } | {
-  source: readonly MemeResponse[];
-  single?: never;
+  source?: readonly MemeResponse[];
   drafts: PostSummary[];
+  single?: never;
+  existingImageIds?: ReadonlySet<number>;
+  otherImageIds?: ReadonlySet<number>;
+  resolveMarkers?: (destination: GalleryDestination, signal: AbortSignal) => Promise<PickerImageMarkers>;
   submit(items: PostItem[], destination: GalleryDestination): Promise<void>;
 };
 
@@ -29,6 +39,9 @@ export class PublisherPicker {
   private readonly visible = new Map<number, PostItem>();
   private options: PickerOptions | null = null;
   private request: AbortController | null = null;
+  private markerRequest: AbortController | null = null;
+  private existingImageIds: ReadonlySet<number> | undefined;
+  private otherImageIds: ReadonlySet<number> | undefined;
   private page = 1;
   private pageSize: MemePageSize = 24;
   private totalPages = 0;
@@ -81,7 +94,10 @@ export class PublisherPicker {
     </div>`;
     document.body.append(this.dialog);
     this.dialog.addEventListener("close", () => {
-      if (!this.dialog.open) this.request?.abort();
+      if (!this.dialog.open) {
+        this.request?.abort();
+        this.markerRequest?.abort();
+      }
     });
     this.dialog.addEventListener("cancel", event => { if (this.busy) event.preventDefault(); });
     this.dialog.addEventListener("submit", event => {
@@ -129,6 +145,7 @@ export class PublisherPicker {
         }
       } else if (field.name === "destination") {
         this.syncDestinationControls();
+        void this.refreshMarkers();
       } else if (field.name === "post-image" && field instanceof HTMLInputElement) {
         const item = this.visible.get(Number(field.value));
         if (!item) return;
@@ -162,10 +179,10 @@ export class PublisherPicker {
   }
 
   private syncDestinationControls(): void {
-    const isSource = Boolean(this.options?.source);
+    const hasDrafts = Boolean(this.options?.drafts);
     const destination = this.node<HTMLSelectElement>('select[name="destination"]');
     const newWrap = this.node("[data-picker-new-title-wrap]");
-    newWrap.hidden = !isSource || destination.value !== "__new__";
+    newWrap.hidden = !hasDrafts || destination.value !== "__new__";
   }
 
   private goToPage(value: number): void {
@@ -196,17 +213,24 @@ export class PublisherPicker {
 
   open(options: PickerOptions): void {
     if (this.dialog.open) return;
+    this.markerRequest?.abort();
     this.options = options;
+    this.existingImageIds = options.existingImageIds;
+    this.otherImageIds = options.otherImageIds;
     this.selected.clear();
     this.query = "";
     this.page = 1;
     this.totalPages = 0;
     this.node("[data-picker-title]").textContent = options.single
       ? "替换图片"
-      : (options.source ? "添加到帖文" : "选取帖文图片");
+      : (options.drafts ? "添加到帖文" : "选取帖文图片");
     this.node("[data-picker-subtitle]").textContent = options.single
       ? "选择 1 张新图片替换当前条目，原有逐图文案会保留。"
-      : (options.source ? "挑选要加入帖文的图片（多图素材可精确选择子图）。" : "支持跨仓库、跨页多选，已在本帖或其他帖文使用过的图片会标记提醒。");
+      : (options.source
+        ? "挑选要加入帖文的图片（多图素材可精确选择子图），已用过的图片会标记提醒。"
+        : (options.drafts
+          ? "挑选要加入帖文的图片，支持跨仓库、跨页与搜索多选，已用过的图片会标记提醒。"
+          : "支持跨仓库、跨页多选，已在本帖或其他帖文使用过的图片会标记提醒。"));
     const search = this.node<HTMLFormElement>("[data-picker-search]");
     search.hidden = Boolean(options.source);
     search.reset();
@@ -225,14 +249,14 @@ export class PublisherPicker {
     const destination = this.node<HTMLSelectElement>('select[name="destination"]');
     const newTitleInput = this.node<HTMLInputElement>('input[name="new-post-title"]');
     newTitleInput.value = "";
-    if (options.source) {
+    if (options.drafts) {
       const draftOptions = options.drafts.map(post => new Option(post.title || "未命名帖文", String(post.id)));
       destination.replaceChildren(...draftOptions, new Option("+ 新建帖文并添加", "__new__"));
       destination.value = options.drafts.length ? String(options.drafts[0].id) : "__new__";
     } else {
       destination.replaceChildren();
     }
-    destinationWrap.hidden = !options.source;
+    destinationWrap.hidden = !options.drafts;
     this.syncDestinationControls();
 
     this.node<HTMLButtonElement>("[data-picker-confirm]").textContent = options.single ? "确认替换" : "添加所选图片";
@@ -277,10 +301,10 @@ export class PublisherPicker {
       if (request.signal.aborted || this.request !== request || !this.dialog.open) return;
       this.page = response.page;
       this.totalPages = response.total_pages;
-      const existingImageIds = options.source ? undefined : options.existingImageIds;
-      const otherImageIds = options.source ? undefined : options.otherImageIds;
       const groups = response.items.flatMap(meme => meme.images.map(image => this.option(
-        meme, image, Boolean(options.single), existingImageIds?.has(image.id) === true, otherImageIds?.has(image.id) === true,
+        meme,
+        image,
+        Boolean(options.single),
       )));
       results.innerHTML = groups.join("") || '<div class="publisher-picker-empty">没有找到可选图片</div>';
     } catch (error) {
@@ -302,16 +326,68 @@ export class PublisherPicker {
     this.node("[data-picker-pages]").innerHTML = paginationMarkup(this.page, this.totalPages, this.loading);
   }
 
-  private option(meme: MemeResponse, image: MemeImageResponse, single: boolean, inCurrentPost: boolean, inOtherPosts: boolean): string {
+  private async refreshMarkers(): Promise<void> {
+    const resolve = this.options?.resolveMarkers;
+    if (!resolve || !this.dialog.open) return;
+    this.markerRequest?.abort();
+    const request = new AbortController();
+    this.markerRequest = request;
+    const destinationValue = this.node<HTMLSelectElement>('select[name="destination"]').value;
+    const destination: GalleryDestination = destinationValue === "__new__"
+      ? { newTitle: this.node<HTMLInputElement>('input[name="new-post-title"]').value.trim() }
+      : { postId: Number(destinationValue) };
+    try {
+      const markers = await resolve(destination, request.signal);
+      if (request.signal.aborted || this.markerRequest !== request || !this.dialog.open) return;
+      this.existingImageIds = markers.existingImageIds;
+      this.otherImageIds = markers.otherImageIds;
+      this.updateChoiceBadges();
+    } catch {
+      // Badge hints are non-blocking; ignore cancelled or failed marker refreshes.
+    }
+  }
+
+  private badgeText(imageId: number): string {
+    const inCurrentPost = this.existingImageIds?.has(imageId) === true;
+    const inOtherPosts = this.otherImageIds?.has(imageId) === true;
+    return inCurrentPost
+      ? (inOtherPosts ? "本帖及其他帖文已用" : "已在本帖")
+      : (inOtherPosts ? "已在其他帖文" : "");
+  }
+
+  private updateChoiceBadges(): void {
+    for (const choice of this.dialog.querySelectorAll<HTMLLabelElement>(".publisher-choice")) {
+      const input = choice.querySelector<HTMLInputElement>('input[name="post-image"]');
+      const media = choice.querySelector<HTMLElement>(".publisher-choice-media");
+      if (!input || !media) continue;
+      const badge = this.badgeText(Number(input.value));
+      if (badge) choice.title = badge;
+      else choice.removeAttribute("title");
+      const current = media.querySelector<HTMLElement>(".publisher-choice-badge");
+      if (badge) {
+        if (current) {
+          current.setAttribute("aria-label", badge);
+        } else {
+          const mark = document.createElement("span");
+          mark.className = "publisher-choice-badge";
+          mark.setAttribute("role", "img");
+          mark.setAttribute("aria-label", badge);
+          media.append(mark);
+        }
+      } else {
+        current?.remove();
+      }
+    }
+  }
+
+  private option(meme: MemeResponse, image: MemeImageResponse, single: boolean): string {
     const item = this.selected.get(image.id) ?? {
       id: newPostId(), position: 0, meme_id: meme.id, meme_image_id: image.id, caption: "",
       meme_title: meme.title, image_url: image.image_url, thumbnail_url: image.thumbnail_url,
     };
     this.visible.set(image.id, item);
     const label = `${meme.title || "图片"}${meme.images.length > 1 ? ` · 图 ${image.position + 1}` : ""}`;
-    const badge = inCurrentPost
-      ? (inOtherPosts ? "本帖及其他帖文已用" : "已在本帖")
-      : (inOtherPosts ? "已在其他帖文" : "");
+    const badge = this.badgeText(image.id);
     return `<label class="publisher-choice"${badge ? ` title="${badge}"` : ""}>
       <div class="publisher-choice-media">
         <img src="${escapeHtml(image.thumbnail_url ?? image.image_url)}" alt="" loading="lazy">
@@ -347,7 +423,7 @@ export class PublisherPicker {
     for (const control of enabled) control.disabled = true;
     try {
       const items = [...this.selected.values()];
-      if (options.source) {
+      if (options.drafts) {
         const destinationValue = this.node<HTMLSelectElement>('select[name="destination"]').value;
         const destination: GalleryDestination = destinationValue === "__new__"
           ? { newTitle: this.node<HTMLInputElement>('input[name="new-post-title"]').value.trim() }
@@ -368,6 +444,7 @@ export class PublisherPicker {
 
   destroy(): void {
     this.request?.abort();
+    this.markerRequest?.abort();
     this.dialog.close();
     this.dialog.remove();
   }

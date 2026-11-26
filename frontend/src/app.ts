@@ -163,6 +163,7 @@ import { VaultManagerController } from "./vault-manager";
 import { PROFILE_DEFAULT_PRESET_ID, isVaultProfileName } from "./vault-profile";
 import { FilterScrollFadeController } from "./filter-scroll-fade";
 import { CascadeEntranceController } from "./cascade-entrance";
+import { SpatialLightController } from "./spatial-light";
 
 const PAGE_SIZE_KEY = "meme-vault.page-size";
 const CARD_SIZE_KEY = "meme-vault.card-size";
@@ -474,6 +475,7 @@ export class MemeVaultApp {
   private readonly appShell: AppShellController;
   private readonly filterScrollFade: FilterScrollFadeController;
   private readonly cascadeEntrance: CascadeEntranceController;
+  private readonly spatialLight: SpatialLightController;
   private readonly abortController = new AbortController();
 
   constructor(
@@ -520,6 +522,9 @@ export class MemeVaultApp {
       signal: this.abortController.signal,
     });
     this.cascadeEntrance = new CascadeEntranceController(this.elements.memeGrid, {
+      signal: this.abortController.signal,
+    });
+    this.spatialLight = new SpatialLightController({
       signal: this.abortController.signal,
     });
     this.appearance = new AppearanceController({
@@ -665,7 +670,7 @@ export class MemeVaultApp {
         replaceMemberships: (memeId, ids) => (this.api.replaceMemeCollections ?? replaceMemeCollections)(memeId, ids),
       },
       {
-        addToPost: this.capabilities.canWrite ? memes => void this.openPublisher(false, memes) : undefined,
+        addToPost: this.capabilities.canWrite ? memes => void this.openPublisher(false, { source: memes }) : undefined,
         openDetail: meme => this.selectMeme(meme),
         copyMeme: (meme, button) => copySourceWithFeedback(memeCopySource(meme), button),
         openViewer: meme => {
@@ -977,6 +982,7 @@ export class MemeVaultApp {
   }
 
   destroy(): void {
+    this.spatialLight.destroy();
     this.abortController.abort();
     this.listController?.abort();
     this.similarController?.abort();
@@ -1000,6 +1006,7 @@ export class MemeVaultApp {
     this.immersiveOccupancyGrid.destroy();
     unbindMemeCardTilts(this.elements.memeGrid);
     stopDrunkPhysics(this.elements.memeGrid);
+    delete document.documentElement.dataset.cardMotion;
   }
 
   private bindPublisherEntry(): void {
@@ -1011,14 +1018,17 @@ export class MemeVaultApp {
       const target = event.target as Element;
       if (target.closest("[data-open-publisher]")) void this.openPublisher(false);
       else if (target.closest("[data-open-publisher-plugins]")) void this.openPublisher(true);
-      else if (target.closest("[data-add-library-to-post]")) void this.openPublisher(false, this.state.memes);
+      else if (target.closest("[data-add-library-to-post]")) void this.openPublisher(false, {});
       else if (target.closest("[data-add-detail-to-post]") && this.state.selectedMeme) {
-        void this.openPublisher(false, [this.state.selectedMeme]);
+        void this.openPublisher(false, { source: [this.state.selectedMeme] });
       }
     }, { signal: this.abortController.signal });
   }
 
-  private async openPublisher(management: boolean, source?: MemeResponse[]): Promise<void> {
+  private async openPublisher(
+    management: boolean,
+    gallery?: { source?: readonly MemeResponse[] },
+  ): Promise<void> {
     try {
       if (!this.publisherWorkspace) this.publisherLoading ??= import("./publisher-workspace").then(({ PublisherWorkspace }) => {
         if (this.abortController.signal.aborted) return null;
@@ -1029,7 +1039,7 @@ export class MemeVaultApp {
         return this.publisherWorkspace;
       }).finally(() => { this.publisherLoading = null; });
       const workspace = this.publisherWorkspace ?? await this.publisherLoading;
-      if (source) await workspace?.addFromGallery(source);
+      if (gallery) await workspace?.addFromGallery(gallery.source);
       else await workspace?.open(management);
     } catch (error) {
       if (!this.abortController.signal.aborted) {
@@ -1402,6 +1412,8 @@ export class MemeVaultApp {
         applyCardMotionPreset(this.elements.memeGrid, target.value);
         if (target.value === "off") {
           this.cascadeEntrance.cancel();
+        } else {
+          this.cascadeEntrance.trigger();
         }
       }
     });

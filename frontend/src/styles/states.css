@@ -320,3 +320,33 @@ html[data-auth-role="visitor"] :is(
 ) { display: none !important; }
 
 html[data-auth-role="visitor"] .admin-only-menu-section { display: none; }
+
+@keyframes ai-scan-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+[data-ai-busy="true"] {
+  position: relative;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-card-motion="off"]) [data-ai-busy="true"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      105deg,
+      transparent 20%,
+      rgb(var(--accent-rgb) / 14%) 50%,
+      transparent 80%
+    );
+    animation: ai-scan-shimmer 1.6s var(--ease-gentle, ease-in-out) infinite;
+    pointer-events: none;
+  }
+}

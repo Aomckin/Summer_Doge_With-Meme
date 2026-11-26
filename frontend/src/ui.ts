@@ -6,6 +6,10 @@ import { bindMemeCardTilts, storedCardMotionPreset, unbindMemeCardTilts } from "
 import type { InfiniteFeedState } from "./immersive/immersive-feed";
 import { probeAuthAfterMediaError } from "./api";
 
+const detailLastMemeIds = new WeakMap<HTMLElement, number>();
+type DetailTab = "explore" | "ai" | "info";
+const detailActiveTabs = new WeakMap<HTMLElement, DetailTab>();
+
 export interface EditDraft {
   title: string;
   description: string;
@@ -534,6 +538,38 @@ export function mountShell(root: HTMLElement): AppElements {
     </dialog>
   `;
 
+  const detailPanel = required<HTMLElement>(root, "#detail-panel");
+  detailPanel.addEventListener("click", (event) => {
+    const tabButton = (event.target as Element).closest<HTMLButtonElement>("[data-detail-tab]");
+    if (!tabButton) return;
+    const tab = tabButton.dataset.detailTab as DetailTab | undefined;
+    if (tab !== "explore" && tab !== "ai" && tab !== "info") return;
+    detailActiveTabs.set(detailPanel, tab);
+    for (const btn of detailPanel.querySelectorAll<HTMLButtonElement>("[data-detail-tab]")) {
+      const active = btn.dataset.detailTab === tab;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
+    for (const panel of detailPanel.querySelectorAll<HTMLElement>("[data-detail-tab-panel]")) {
+      panel.hidden = panel.dataset.detailTabPanel !== tab;
+    }
+  });
+
+  const imageViewerImage = required<HTMLImageElement>(document, "[data-viewer-image]");
+  imageViewerImage.addEventListener("load", () => {
+    if (
+      !imageViewerImage.style.getPropertyValue("--viewer-aspect")
+      && imageViewerImage.naturalWidth > 0
+      && imageViewerImage.naturalHeight > 0
+    ) {
+      applyViewerAspect(
+        imageViewerImage,
+        imageViewerImage.naturalWidth,
+        imageViewerImage.naturalHeight,
+      );
+    }
+  });
+
   return {
     appRoot: root,
     topbar: required(root, ".topbar"),
@@ -572,7 +608,7 @@ export function mountShell(root: HTMLElement): AppElements {
     immersiveFeedSentinel: required(root, "[data-infinite-feed-sentinel]"),
     managementMenu: required(root, "#management-menu"),
     pagination: required(root, "#library-pagination"),
-    detailPanel: required(root, "#detail-panel"),
+    detailPanel,
     templateDialog: required(document, "#template-dialog"),
     templateForm: required(document, "#template-form"),
     templateReferencePreview: required(
@@ -607,7 +643,7 @@ export function mountShell(root: HTMLElement): AppElements {
     relationSave: required(document, "[data-save-relations]"),
     imageViewerDialog: required(document, "#image-viewer-dialog"),
     imageViewerFrame: required(document, "[data-viewer-frame]"),
-    imageViewerImage: required(document, "[data-viewer-image]"),
+    imageViewerImage,
     imageViewerTitle: required(document, "[data-viewer-title]"),
     imageViewerLink: required(document, "[data-viewer-link]"),
     imageViewerCopy: required(document, "[data-viewer-copy]"),
@@ -1375,7 +1411,7 @@ function aiAnalysisMarkup(state: AppState): string {
 
   if (!analysis) {
     return `
-      <section class="ai-panel" aria-labelledby="ai-panel-title">
+      <section class="ai-panel" aria-labelledby="ai-panel-title"${state.analyzing ? ' data-ai-busy="true"' : ""}>
         <div class="ai-panel-heading">
           <div>
             <p class="eyebrow">AI ASSIST</p>
@@ -1438,7 +1474,7 @@ function aiAnalysisMarkup(state: AppState): string {
     : "";
 
   return `
-    <section class="ai-panel has-result" aria-labelledby="ai-panel-title">
+    <section class="ai-panel has-result" aria-labelledby="ai-panel-title"${state.analyzing ? ' data-ai-busy="true"' : ""}>
       <div class="ai-panel-heading">
         <div>
           <p class="eyebrow">AI ASSIST · ${escapeHtml(analysis.model_name)}</p>
@@ -1509,6 +1545,8 @@ export function renderDetail(
   const meme = state.selectedMeme;
   const isVisitor = document.documentElement.dataset.authRole === "visitor";
   if (!meme) {
+    detailLastMemeIds.delete(elements.detailPanel);
+    delete elements.detailPanel.dataset.detailEnter;
     elements.detailPanel.innerHTML = `
       <div class="detail-empty">
         <span class="detail-empty-mark" aria-hidden="true">MV</span>
@@ -1562,6 +1600,25 @@ export function renderDetail(
       </div>
     `;
   } else {
+    const isNewDetail = detailLastMemeIds.get(elements.detailPanel) !== meme.id;
+    if (isNewDetail) {
+      detailLastMemeIds.set(elements.detailPanel, meme.id);
+      delete elements.detailPanel.dataset.detailEnter;
+      void elements.detailPanel.offsetWidth;
+      elements.detailPanel.dataset.detailEnter = "true";
+    }
+    const vault = state.currentVault;
+    const hasExplore = hasCapability(vault, "directRelations") || hasCapability(vault, "semanticSearch");
+    const hasAiTab = !isVisitor && (hasCapability(vault, "aiAnalysis") || hasCapability(vault, "captions"));
+    const availableTabs: DetailTab[] = [
+      ...(hasExplore ? (["explore"] as const) : []),
+      ...(hasAiTab ? (["ai"] as const) : []),
+      "info",
+    ];
+    const savedTab = detailActiveTabs.get(elements.detailPanel);
+    const activeTab: DetailTab = savedTab && availableTabs.includes(savedTab) ? savedTab : availableTabs[0];
+    detailActiveTabs.set(elements.detailPanel, activeTab);
+    const exploreCount = state.relatedMemes.length;
     elements.detailPanel.innerHTML = `
       <div class="detail-scroll">
         ${detailImage(meme, state)}
@@ -1569,24 +1626,14 @@ export function renderDetail(
           <section class="detail-primary">
             <div class="detail-heading">
               <div>
-                <p class="eyebrow">${escapeHtml(profileForVault(state.currentVault).vocabulary.detailEyebrow)} <span class="detail-id">#${meme.vault_asset_no ?? meme.id}</span></p>
+                <p class="eyebrow">${escapeHtml(profileForVault(vault).vocabulary.detailEyebrow)} <span class="detail-id">#${meme.vault_asset_no ?? meme.id}</span></p>
                 <h2 data-detail-title>${escapeHtml(meme.title)}</h2>
-                <p class="detail-filename">${escapeHtml(meme.original_filename)}</p>
+                <p class="detail-filename" title="${escapeHtml(meme.original_filename)}">${escapeHtml(meme.original_filename)}</p>
+                <p class="detail-quick-meta">${meme.width} × ${meme.height} · ${formatFileSize(meme.file_size)}${meme.template ? ` · ${escapeHtml(meme.template.name)}` : ""}</p>
               </div>
             </div>
             <div class="detail-tags">${tagMarkup(meme.tags.map((tag) => tag.name))}</div>
             <p class="detail-description">${escapeHtml(meme.description || "暂无描述")}</p>
-          </section>
-          <section class="detail-section detail-metadata">
-            <p class="detail-section-label">信息</p>
-            <dl class="metadata">
-              <div><dt>来源</dt><dd>${escapeHtml(meme.source || "未填写")}</dd></div>
-              ${hasCapability(state.currentVault, "templates") ? `<div><dt>模板</dt><dd>${escapeHtml(meme.template?.name || "未归类")}</dd></div>` : ""}
-              <div><dt>尺寸</dt><dd>${meme.width} × ${meme.height}${profileForVault(state.currentVault).capabilities.artworkMetadata ? `（${orientationLabel(meme.width, meme.height)}）` : ""}</dd></div>
-              <div><dt>文件</dt><dd>${formatFileSize(meme.file_size)} · ${escapeHtml(meme.mime_type)}</dd></div>
-              <div><dt>创建</dt><dd>${escapeHtml(formatDate(meme.created_at))}</dd></div>
-              <div><dt>更新</dt><dd>${escapeHtml(formatDate(meme.updated_at))}</dd></div>
-            </dl>
           </section>
           <section class="detail-section detail-action-section">
             <p class="detail-section-label">操作</p>
@@ -1597,21 +1644,43 @@ export function renderDetail(
               ${isVisitor ? "" : '<button class="button button-secondary" type="button" data-manage-meme-collections>加入牌组</button><button class="button button-secondary" type="button" data-add-detail-to-post>添加到帖文</button><button class="button button-secondary" type="button" data-edit-meme>编辑</button>'}
             </div>
           </section>
-          ${hasCapability(state.currentVault, "artworkMetadata") ? profileMetadataMarkup(state) : ""}
-          ${hasCapability(state.currentVault, "directRelations") ? relatedMemesMarkup(state) : ""}
-          ${hasCapability(state.currentVault, "semanticSearch") ? similarMemesMarkup(state) : ""}
-          ${!isVisitor && hasCapability(state.currentVault, "aiAnalysis") ? aiAnalysisMarkup(state) : ""}
-          ${!isVisitor && hasCapability(state.currentVault, "captions") ? '<div data-caption-lab-host></div>' : ""}
+          ${hasCapability(vault, "artworkMetadata") ? profileMetadataMarkup(state) : ""}
+          <nav class="detail-tabs" role="tablist" aria-label="详情分区">
+            ${hasExplore ? `<button type="button" role="tab" class="detail-tab${activeTab === "explore" ? " is-active" : ""}" data-detail-tab="explore" aria-selected="${activeTab === "explore"}">关联与相似${exploreCount ? `<small>${exploreCount}</small>` : ""}</button>` : ""}
+            ${hasAiTab ? `<button type="button" role="tab" class="detail-tab${activeTab === "ai" ? " is-active" : ""}" data-detail-tab="ai" aria-selected="${activeTab === "ai"}">AI 与文案${state.aiAnalysis ? '<small class="detail-tab-dot" aria-hidden="true"></small>' : ""}</button>` : ""}
+            <button type="button" role="tab" class="detail-tab${activeTab === "info" ? " is-active" : ""}" data-detail-tab="info" aria-selected="${activeTab === "info"}">信息与管理</button>
+          </nav>
+          ${hasExplore ? `<div class="detail-tab-panel" data-detail-tab-panel="explore" role="tabpanel"${activeTab === "explore" ? "" : " hidden"}>
+            ${hasCapability(vault, "directRelations") ? relatedMemesMarkup(state) : ""}
+            ${hasCapability(vault, "semanticSearch") ? similarMemesMarkup(state) : ""}
+          </div>` : ""}
+          ${hasAiTab ? `<div class="detail-tab-panel" data-detail-tab-panel="ai" role="tabpanel"${activeTab === "ai" ? "" : " hidden"}>
+            ${hasCapability(vault, "aiAnalysis") ? aiAnalysisMarkup(state) : ""}
+            ${hasCapability(vault, "captions") ? '<div data-caption-lab-host></div>' : ""}
+          </div>` : ""}
+          <div class="detail-tab-panel" data-detail-tab-panel="info" role="tabpanel"${activeTab === "info" ? "" : " hidden"}>
+            <section class="detail-section detail-metadata">
+              <p class="detail-section-label">信息</p>
+              <dl class="metadata">
+                <div><dt>来源</dt><dd>${escapeHtml(meme.source || "未填写")}</dd></div>
+                ${hasCapability(vault, "templates") ? `<div><dt>模板</dt><dd>${escapeHtml(meme.template?.name || "未归类")}</dd></div>` : ""}
+                <div><dt>尺寸</dt><dd>${meme.width} × ${meme.height}${profileForVault(vault).capabilities.artworkMetadata ? `（${orientationLabel(meme.width, meme.height)}）` : ""}</dd></div>
+                <div><dt>文件</dt><dd>${formatFileSize(meme.file_size)} · ${escapeHtml(meme.mime_type)}</dd></div>
+                <div><dt>创建</dt><dd>${escapeHtml(formatDate(meme.created_at))}</dd></div>
+                <div><dt>更新</dt><dd>${escapeHtml(formatDate(meme.updated_at))}</dd></div>
+              </dl>
+            </section>
+            ${isVisitor ? "" : `<section class="detail-danger-zone">
+              <div>
+                <strong>删除${escapeHtml(profileForVault(vault).vocabulary.assetSingular)}</strong>
+                <span>此操作会同时删除资料记录与本地图片。</span>
+              </div>
+              <button class="button button-danger" type="button" data-delete-meme ${state.deleting ? "disabled" : ""}>
+                ${state.deleting ? "正在删除…" : "删除"}
+              </button>
+            </section>`}
+          </div>
           ${detailError(state.actionError)}
-          ${isVisitor ? "" : `<section class="detail-danger-zone">
-            <div>
-              <strong>删除${escapeHtml(profileForVault(state.currentVault).vocabulary.assetSingular)}</strong>
-              <span>此操作会同时删除资料记录与本地图片。</span>
-            </div>
-            <button class="button button-danger" type="button" data-delete-meme ${state.deleting ? "disabled" : ""}>
-              ${state.deleting ? "正在删除…" : "删除"}
-            </button>
-          </section>`}
         </div>
       </div>
     `;
@@ -1621,6 +1690,20 @@ export function renderDetail(
   elements.detailPanel.dispatchEvent(
     new CustomEvent("meme-detail-rendered"),
   );
+}
+
+function applyViewerAspect(
+  img: HTMLImageElement,
+  width: number,
+  height: number,
+): void {
+  if (width > 0 && height > 0) {
+    img.style.setProperty("--viewer-aspect", String(width / height));
+    img.style.setProperty("--viewer-natural-width", `${width}px`);
+  } else {
+    img.style.removeProperty("--viewer-aspect");
+    img.style.removeProperty("--viewer-natural-width");
+  }
 }
 
 export function openImageViewer(
@@ -1635,6 +1718,7 @@ export function openImageViewer(
   elements.imageViewerError.hidden = true;
   elements.imageViewerError.textContent = "";
 
+  applyViewerAspect(elements.imageViewerImage, image.width, image.height);
   elements.imageViewerImage.src = image.image_url;
   elements.imageViewerImage.alt = meme.title;
   elements.imageViewerImage.width = image.width;
@@ -1654,6 +1738,7 @@ export function closeImageViewer(elements: AppElements): void {
   if (elements.imageViewerDialog.open) {
     elements.imageViewerDialog.close();
   }
+  applyViewerAspect(elements.imageViewerImage, 0, 0);
   elements.imageViewerImage.removeAttribute("src");
   elements.imageViewerImage.removeAttribute("width");
   elements.imageViewerImage.removeAttribute("height");

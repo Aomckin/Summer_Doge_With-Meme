@@ -1,6 +1,6 @@
 import { ApiError, listCaptions, publisherApi } from "./api";
 import { clearPublisherRecovery, newPostId, postContent, postItemInput, PublisherAutosave } from "./publisher-autosave";
-import { publisherMessage, PublisherPicker } from "./publisher-picker";
+import { publisherMessage, PublisherPicker, type PickerImageMarkers } from "./publisher-picker";
 import { showToast } from "./toast";
 import type {
   MemeResponse, PostDraft, PostItem, PostSummary, PublishAction, PublishAttempt,
@@ -320,14 +320,46 @@ export class PublisherWorkspace {
     }
   }
 
-  async addFromGallery(source: readonly MemeResponse[]): Promise<void> {
+  async addFromGallery(source?: readonly MemeResponse[]): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
       const drafts = await publisherApi.list(this.lifecycle.signal);
       if (this.lifecycle.signal.aborted) return;
+      const cache = new Map<number, PickerImageMarkers>();
+      let allUsedIds: ReadonlySet<number> | undefined;
+      const loadMarkers = async (postId: number | null, signal: AbortSignal): Promise<PickerImageMarkers> => {
+        if (postId === null) {
+          if (!allUsedIds && drafts.length > 0) await loadMarkers(drafts[0].id, signal);
+          return { existingImageIds: undefined, otherImageIds: allUsedIds };
+        }
+        const cached = cache.get(postId);
+        if (cached) return cached;
+        const [draft, others] = await Promise.all([
+          publisherApi.get(postId, signal).catch(() => null),
+          publisherApi.otherImageIds(postId, signal).catch(() => []),
+        ]);
+        const existingImageIds = draft ? new Set(draft.items.map(item => item.meme_image_id)) : undefined;
+        const otherImageIds = new Set(others);
+        if (!allUsedIds && (existingImageIds || otherImageIds.size > 0)) {
+          allUsedIds = new Set([...(existingImageIds ?? []), ...otherImageIds]);
+        }
+        const result: PickerImageMarkers = { existingImageIds, otherImageIds };
+        if (draft) cache.set(postId, result);
+        return result;
+      };
+      const initialMarkers = drafts.length
+        ? await loadMarkers(drafts[0].id, this.lifecycle.signal)
+        : {};
+      if (this.lifecycle.signal.aborted) return;
       this.picker.open({
-        source, drafts,
+        ...(source ? { source } : {}),
+        drafts,
+        ...initialMarkers,
+        resolveMarkers: (destination, signal) => loadMarkers(
+          "postId" in destination ? destination.postId : null,
+          signal,
+        ),
         submit: async (items, destination) => {
           const inputs = items.map(postItemInput);
           const saved = "newTitle" in destination

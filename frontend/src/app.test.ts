@@ -2051,12 +2051,18 @@ describe("MemeVaultApp", () => {
     expect(image?.getAttribute("src")).toBe(portrait.image_url);
     expect(image?.getAttribute("width")).toBe("1260");
     expect(image?.getAttribute("height")).toBe("1861");
+    expect(image?.style.getPropertyValue("--viewer-natural-width")).toBe("1260px");
+    expect(Number(image?.style.getPropertyValue("--viewer-aspect"))).toBeCloseTo(1260 / 1861, 4);
     expect(dialog?.querySelector("[data-viewer-title]")?.textContent).toBe(
       "纵向 Meme",
     );
     expect(link?.getAttribute("href")).toBe(portrait.image_url);
     expect(link?.getAttribute("target")).toBe("_blank");
     expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+
+    dialog?.querySelector<HTMLButtonElement>("[data-close-viewer]")?.click();
+    expect(image?.style.getPropertyValue("--viewer-aspect")).toBe("");
+    expect(image?.style.getPropertyValue("--viewer-natural-width")).toBe("");
   });
 
   it("closes only for the viewer backdrop or explicit close button", async () => {
@@ -2760,9 +2766,167 @@ describe("MemeVaultApp", () => {
 
     const filterFadeDestroySpy = vi.spyOn((app as any).filterScrollFade, "destroy");
     const cascadeDestroySpy = vi.spyOn((app as any).cascadeEntrance, "destroy");
+    const spatialLightDestroySpy = vi.spyOn((app as any).spatialLight, "destroy");
 
     expect(() => app.destroy()).not.toThrow();
     expect(filterFadeDestroySpy).toHaveBeenCalledTimes(1);
     expect(cascadeDestroySpy).toHaveBeenCalledTimes(1);
+    expect(spatialLightDestroySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("v2.1: marks detail reveal only on meme change and sets data-ai-busy while analyzing", async () => {
+    let resolveAnalyze!: (value: any) => void;
+    const analyzeMeme = vi.fn().mockImplementation(
+      () => new Promise((resolve) => { resolveAnalyze = resolve; }),
+    );
+    const api = makeApi({
+      listMemes: vi.fn().mockResolvedValue([makeMeme(1), makeMeme(2)]),
+      listMemePage: vi.fn().mockResolvedValue({
+        items: [makeMeme(1), makeMeme(2)],
+        total: 2,
+        page: 1,
+        page_size: 24,
+        total_pages: 1,
+        sort: "default",
+        shuffle_seed: null,
+      }),
+      analyzeMeme,
+    });
+    const app = new MemeVaultApp(root(), api);
+    await app.start();
+
+    const detailPanel = document.querySelector<HTMLElement>("#detail-panel")!;
+    expect(detailPanel.hasAttribute("data-detail-enter")).toBe(false);
+
+    document.querySelector<HTMLElement>('[data-meme-id="1"]')?.click();
+    await vi.waitFor(() => expect(document.querySelector(".detail-content")).not.toBeNull());
+    expect(detailPanel.getAttribute("data-detail-enter")).toBe("true");
+    delete detailPanel.dataset.detailEnter;
+
+    document.querySelector<HTMLButtonElement>("[data-analyze-meme]")?.click();
+    expect(document.querySelector(".ai-panel")?.getAttribute("data-ai-busy")).toBe("true");
+    expect(detailPanel.hasAttribute("data-detail-enter")).toBe(false);
+
+    resolveAnalyze({
+      id: 1,
+      meme_id: 1,
+      model_name: "vision-test",
+      suggested_title: "测试标题",
+      description: "测试描述",
+      suggested_template: null,
+      suggestions: [],
+      created_at: "2026-11-26T00:00:00Z",
+    });
+    await vi.waitFor(() => expect(document.querySelector(".ai-panel")?.hasAttribute("data-ai-busy")).toBe(false));
+    expect(detailPanel.hasAttribute("data-detail-enter")).toBe(false);
+
+    document.querySelector<HTMLElement>('[data-meme-id="2"]')?.click();
+    await vi.waitFor(() => expect(detailPanel.getAttribute("data-detail-enter")).toBe("true"));
+
+    app.destroy();
+  });
+
+  it("switches detail tabs and keeps active tab across AI analysis re-render", async () => {
+    const analyzeMeme = vi.fn().mockResolvedValue({
+      id: 1,
+      meme_id: 1,
+      model_name: "vision-test",
+      suggested_title: "测试标题",
+      description: "测试描述",
+      suggested_template: null,
+      suggestions: [],
+      created_at: "2026-11-26T00:00:00Z",
+    });
+    const api = makeApi({
+      listMemes: vi.fn().mockResolvedValue([makeMeme(1)]),
+      listMemePage: vi.fn().mockResolvedValue({
+        items: [makeMeme(1)],
+        total: 1,
+        page: 1,
+        page_size: 24,
+        total_pages: 1,
+        sort: "default",
+        shuffle_seed: null,
+      }),
+      analyzeMeme,
+    });
+    const app = new MemeVaultApp(root(), api);
+    await app.start();
+
+    document.querySelector<HTMLElement>('[data-meme-id="1"]')?.click();
+    await vi.waitFor(() => expect(document.querySelector(".detail-tabs")).not.toBeNull());
+
+    const exploreTab = document.querySelector<HTMLButtonElement>('[data-detail-tab="explore"]')!;
+    const aiTab = document.querySelector<HTMLButtonElement>('[data-detail-tab="ai"]')!;
+    const infoTab = document.querySelector<HTMLButtonElement>('[data-detail-tab="info"]')!;
+    const explorePanel = document.querySelector<HTMLElement>('[data-detail-tab-panel="explore"]')!;
+    const aiPanel = document.querySelector<HTMLElement>('[data-detail-tab-panel="ai"]')!;
+    const infoPanel = document.querySelector<HTMLElement>('[data-detail-tab-panel="info"]')!;
+
+    expect(exploreTab.getAttribute("aria-selected")).toBe("true");
+    expect(explorePanel.hidden).toBe(false);
+    expect(aiPanel.hidden).toBe(true);
+    expect(infoPanel.hidden).toBe(true);
+
+    infoTab.click();
+    expect(infoTab.getAttribute("aria-selected")).toBe("true");
+    expect(explorePanel.hidden).toBe(true);
+    expect(infoPanel.hidden).toBe(false);
+
+    aiTab.click();
+    expect(aiTab.getAttribute("aria-selected")).toBe("true");
+    expect(aiPanel.hidden).toBe(false);
+    expect(infoPanel.hidden).toBe(true);
+
+    document.querySelector<HTMLButtonElement>("[data-analyze-meme]")?.click();
+    await vi.waitFor(() => expect(analyzeMeme).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(document.querySelector('[data-detail-tab="ai"]')?.getAttribute("aria-selected")).toBe("true"));
+    expect(document.querySelector<HTMLElement>('[data-detail-tab-panel="ai"]')?.hidden).toBe(false);
+
+    app.destroy();
+  });
+
+  it("only shows info tab in detail inspector for generic vault without AI or relation capabilities", async () => {
+    const api = makeApi({
+      listVaults: vi.fn().mockResolvedValue([
+        {
+          id: 1,
+          name: "杂图",
+          slug: "stuff",
+          type: "generic",
+          profile: "generic",
+          capabilities: {},
+          description: null,
+          icon: null,
+          meme_count: 1,
+          max_file_size_mb: 100,
+          appearance: {},
+          background_image_url: null,
+        },
+      ]),
+      listMemes: vi.fn().mockResolvedValue([makeMeme(1)]),
+      listMemePage: vi.fn().mockResolvedValue({
+        items: [makeMeme(1)],
+        total: 1,
+        page: 1,
+        page_size: 24,
+        total_pages: 1,
+        sort: "default",
+        shuffle_seed: null,
+      }),
+    });
+    const app = new MemeVaultApp(root(), api);
+    await app.start();
+
+    document.querySelector<HTMLElement>('[data-meme-id="1"]')?.click();
+    await vi.waitFor(() => expect(document.querySelector(".detail-content")).not.toBeNull());
+
+    expect(document.querySelector('[data-detail-tab="explore"]')).toBeNull();
+    expect(document.querySelector('[data-detail-tab="ai"]')).toBeNull();
+    const infoTab = document.querySelector<HTMLButtonElement>('[data-detail-tab="info"]');
+    expect(infoTab?.getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector<HTMLElement>('[data-detail-tab-panel="info"]')?.hidden).toBe(false);
+
+    app.destroy();
   });
 });

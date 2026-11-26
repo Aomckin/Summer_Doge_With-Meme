@@ -291,6 +291,9 @@ export function bindMemeCardTilts(
     : undefined;
   if (container instanceof HTMLElement) {
     container.dataset.cardMotion = preset;
+    if (container.classList.contains("meme-grid")) {
+      document.documentElement.dataset.cardMotion = preset;
+    }
   }
   for (const card of container.querySelectorAll<HTMLElement>(".meme-card[data-meme-id]")) {
     bindCardTilt(card, { ...environment, preset, cardSize: environment.cardSize ?? cardSize });
@@ -304,6 +307,9 @@ export function applyCardMotionPreset(
   environment: Omit<CardTiltEnvironment, "preset"> = {},
 ): void {
   container.dataset.cardMotion = preset;
+  if (container.classList.contains("meme-grid")) {
+    document.documentElement.dataset.cardMotion = preset;
+  }
   const cardSize = environment.cardSize
     ?? (container.dataset.cardSize as MemeCardSize | undefined);
   for (const card of container.querySelectorAll<HTMLElement>(".meme-card[data-meme-id]")) {

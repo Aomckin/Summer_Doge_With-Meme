@@ -66,10 +66,71 @@ body {
   mix-blend-mode: soft-light;
 }
 
+@keyframes appearance-glow-breathe {
+  0% {
+    opacity: 0.76;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(20px, -14px, 0) scale(1.05);
+  }
+  100% {
+    opacity: 0.76;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .appearance-glow {
   background:
-    radial-gradient(circle at 12% 2%, rgb(var(--accent-rgb) / calc(var(--appearance-glow-strength) * .5)), transparent 34rem),
-    radial-gradient(circle at 92% 72%, rgb(var(--appearance-tint-rgb) / calc(var(--appearance-glow-strength) * .32)), transparent 42rem);
+    radial-gradient(circle at 14% 4%, rgb(var(--accent-rgb) / calc(var(--appearance-glow-strength) * .55)), transparent 38rem),
+    radial-gradient(circle at 88% 68%, rgb(var(--appearance-tint-rgb) / calc(var(--appearance-glow-strength) * .38)), transparent 44rem);
+  animation: appearance-glow-breathe var(--motion-breath, 16s) ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .appearance-glow {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
+
+:root:has(.meme-grid[data-card-motion="off"]) .appearance-glow,
+:root:has([data-card-motion="off"]) .appearance-glow,
+:root[data-card-motion="off"] .appearance-glow,
+:root[data-vault-mode="immersive"] .appearance-glow {
+  animation: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+}
+
+.appearance-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    700px circle at var(--canvas-pointer-x, 50vw) var(--canvas-pointer-y, 30vh),
+    rgb(var(--accent-rgb) / calc(var(--appearance-glow-strength) * 0.22 * var(--canvas-pointer-active, 0))),
+    transparent 65%
+  );
+  pointer-events: none;
+  opacity: var(--canvas-pointer-active, 0);
+  transition: opacity 320ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .appearance-backdrop::after {
+    display: none !important;
+  }
+}
+
+:root:has(.meme-grid[data-card-motion="off"]) .appearance-backdrop::after,
+:root:has([data-card-motion="off"]) .appearance-backdrop::after,
+:root[data-card-motion="off"] .appearance-backdrop::after,
+:root[data-vault-mode="immersive"] .appearance-backdrop::after {
+  display: none !important;
 }
 
 .appearance-vignette {
@@ -86,6 +147,7 @@ body {
 .app-shell {
   position: relative;
   z-index: 1;
+  display: flow-root;
 }
 
 .topbar,

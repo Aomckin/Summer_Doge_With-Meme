@@ -582,7 +582,7 @@ export class CaptionLabController {
               <button class="button button-ghost" type="button" data-discard-draft ${disabled}>放弃修改</button>
             </div>
           </div>
-          <div class="caption-ai-tools">
+          <div class="caption-ai-tools"${this.busy === "generate" || this.busy === "rewrite" ? ' data-ai-busy="true"' : ""}>
             <div class="caption-ai-generate">
               <label><span>候选数</span><select data-caption-count><option value="3">3</option><option value="5" selected>5</option><option value="8">8</option></select></label>
               <button class="button button-secondary" type="button" data-generate-captions ${disabled}>${this.busy === "generate" ? "生成中…" : "AI 生成灵感"}</button>

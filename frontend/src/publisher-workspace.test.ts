@@ -195,6 +195,96 @@ describe("Publisher Workspace", () => {
     });
   });
 
+  it("opens full paginated library picker with destination selection when addFromGallery is called without source", async () => {
+    const draft = makeDraft();
+    vi.spyOn(publisherApi, "list").mockResolvedValue([draft]);
+    const append = vi.spyOn(publisherApi, "append").mockResolvedValue(draft);
+    const api = await import("./api");
+    const tile = (id: number) => ({
+      id,
+      title: `图库素材 ${id}`,
+      images: [{ id, position: 0, image_url: `/lib-${id}.png`, thumbnail_url: null }],
+    }) as MemeResponse;
+    const listPage = vi.spyOn(api, "listMemePage").mockImplementation(async ({ page, pageSize }) => ({
+      items: [tile(page * 100)],
+      page,
+      page_size: pageSize,
+      total: 300,
+      total_pages: 13,
+      sort: "default",
+      shuffle_seed: null,
+    }));
+
+    await workspace.addFromGallery();
+    expect(query<HTMLFormElement>("[data-picker-search]").hidden).toBe(false);
+    expect(query("[data-picker-destination]").hasAttribute("hidden")).toBe(false);
+    await vi.waitFor(() => expect(listPage).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 24 })));
+    await vi.waitFor(() => expect(query("[data-picker-pages] button[data-page='13']")).not.toBeNull());
+
+    query<HTMLButtonElement>("[data-picker-pages] button[data-page='13']").click();
+    await vi.waitFor(() => expect(listPage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 13 })));
+    await vi.waitFor(() => expect(query<HTMLInputElement>('input[name="post-image"][value="1300"]')).not.toBeNull());
+    query<HTMLInputElement>('input[name="post-image"][value="1300"]').click();
+    query<HTMLButtonElement>("[data-picker-confirm]").click();
+
+    await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(1));
+    expect(append.mock.calls[0][1]).toEqual([
+      { id: expect.any(String), meme_id: 1300, meme_image_id: 1300, caption: "" },
+    ]);
+  });
+
+  it("shows used-image Doge badges in gallery addFromGallery mode and updates them when switching destination", async () => {
+    const first = { ...makeDraft([image(1)]), id: 1, title: "第一篇" };
+    const second = { ...makeDraft([image(2)]), id: 2, title: "第二篇" };
+    vi.spyOn(publisherApi, "list").mockResolvedValue([first, second]);
+    vi.spyOn(publisherApi, "get").mockImplementation(async id => (id === 1 ? first : second));
+    vi.spyOn(publisherApi, "otherImageIds").mockImplementation(async id => (id === 1 ? [2] : [1]));
+    const api = await import("./api");
+    const meme = {
+      id: 7,
+      title: "多图素材",
+      images: [1, 2, 3].map((id, position) => ({
+        id,
+        position,
+        image_url: `/asset-${id}.png`,
+        thumbnail_url: null,
+      })),
+    } as MemeResponse;
+    vi.spyOn(api, "listMemePage").mockResolvedValue({
+      items: [meme],
+      page: 1,
+      page_size: 24,
+      total: 1,
+      total_pages: 1,
+      sort: "default",
+      shuffle_seed: null,
+    });
+
+    await workspace.addFromGallery();
+    await vi.waitFor(() => expect(queryAll('input[name="post-image"]')).toHaveLength(3));
+    const badge = (id: number) =>
+      query<HTMLInputElement>(`input[name="post-image"][value="${id}"]`)
+        .closest("label")
+        ?.querySelector(".publisher-choice-badge");
+
+    expect(badge(1)?.getAttribute("aria-label")).toBe("已在本帖");
+    expect(badge(2)?.getAttribute("aria-label")).toBe("已在其他帖文");
+    expect(badge(3)).toBeNull();
+
+    const dest = query<HTMLSelectElement>('select[name="destination"]');
+    dest.value = "2";
+    dest.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(badge(2)?.getAttribute("aria-label")).toBe("已在本帖"));
+    expect(badge(1)?.getAttribute("aria-label")).toBe("已在其他帖文");
+    expect(badge(3)).toBeNull();
+
+    dest.value = "__new__";
+    dest.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(badge(2)?.getAttribute("aria-label")).toBe("已在其他帖文"));
+    expect(badge(1)?.getAttribute("aria-label")).toBe("已在其他帖文");
+    expect(badge(3)).toBeNull();
+  });
+
   it("reuses library pagination and submitted semantic queries while keeping selections across pages", async () => {
     workspace.destroy();
     const vault = { id: 3, name: "图库", capabilities: { semanticSearch: true } } as unknown as VaultSummary;

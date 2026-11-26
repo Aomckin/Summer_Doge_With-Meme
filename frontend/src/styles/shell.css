@@ -10,21 +10,45 @@
 }
 
 .topbar {
+  position: sticky;
+  z-index: 100;
+  top: 10px;
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: clamp(var(--space-5), 3vw, 3.25rem);
   min-height: 72px;
-  padding: 11px clamp(20px, 3vw, 48px);
-  border-bottom-color: rgb(255 255 255 / 6%);
-  background-color: rgb(10 12 17 / calc(var(--appearance-panel-opacity) * .9));
-  background-image: linear-gradient(rgb(255 255 255 / 1.5%), rgb(255 255 255 / 1.5%));
-  box-shadow: var(--shadow-sm);
+  margin: 10px clamp(16px, 2.5vw, 40px) 0;
+  padding: 11px clamp(20px, 3vw, 40px);
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: var(--radius-xl);
+  background-color: rgb(12 15 22 / calc(var(--appearance-panel-opacity) * 0.94));
+  background-image: linear-gradient(135deg, rgb(255 255 255 / 2.5%), rgb(255 255 255 / 0.5%));
+  box-shadow:
+    0 16px 44px -8px rgb(0 0 0 / 50%),
+    0 0 28px -4px rgb(var(--accent-rgb) / 12%),
+    inset 0 1px 0 0 rgb(255 255 255 / 16%),
+    inset 0 0 0 1px rgb(255 255 255 / 3%);
+  transition:
+    margin var(--motion-normal) var(--ease-standard),
+    border-radius var(--motion-normal) var(--ease-standard),
+    border-color var(--motion-normal) var(--ease-standard),
+    box-shadow var(--motion-normal) var(--ease-standard);
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .topbar {
-    -webkit-backdrop-filter: blur(calc(var(--appearance-panel-blur) * .85)) saturate(var(--appearance-panel-saturation));
-    backdrop-filter: blur(calc(var(--appearance-panel-blur) * .85)) saturate(var(--appearance-panel-saturation));
+    -webkit-backdrop-filter: blur(calc(var(--appearance-panel-blur) * 1.15)) saturate(var(--appearance-panel-saturation));
+    backdrop-filter: blur(calc(var(--appearance-panel-blur) * 1.15)) saturate(var(--appearance-panel-saturation));
+  }
+}
+
+@media (max-width: 680px) {
+  .topbar {
+    top: 0;
+    margin: 0;
+    border-radius: 0;
+    border-inline: none;
+    border-top: none;
   }
 }
 
@@ -37,7 +61,15 @@
   height: 38px;
   border-radius: var(--radius-md);
   font-size: var(--text-secondary-size);
-  box-shadow: 0 0 24px rgb(var(--accent-rgb) / 15%);
+  box-shadow: 0 0 24px rgb(var(--accent-rgb) / 18%);
+  transition:
+    transform var(--motion-normal) var(--ease-spring),
+    box-shadow var(--motion-normal) var(--ease-standard);
+}
+
+.brand-mark:hover {
+  transform: scale(1.05);
+  box-shadow: 0 0 32px rgb(var(--accent-rgb) / 36%);
 }
 
 .brand strong {
@@ -98,11 +130,12 @@
 }
 
 .search-box:focus-within {
-  border-color: rgb(var(--accent-rgb) / 42%);
-  background: rgb(10 13 19 / 78%);
+  border-color: rgb(var(--accent-rgb) / 54%);
+  background: rgb(10 13 19 / 82%);
   box-shadow:
-    0 0 0 3px rgb(var(--accent-rgb) / 7%),
-    0 10px 30px rgb(0 0 0 / 14%);
+    0 0 0 3px rgb(var(--accent-rgb) / 10%),
+    0 0 20px rgb(var(--accent-rgb) / 14%),
+    0 10px 30px rgb(0 0 0 / 18%);
 }
 
 .search-icon {

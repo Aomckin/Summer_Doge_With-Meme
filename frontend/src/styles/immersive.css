@@ -321,8 +321,7 @@
   height: 1px;
 }
 
-.immersive-layout-item,
-.meme-card-physics {
+.immersive-layout-item {
   display: contents;
 }
 
@@ -399,6 +398,7 @@
 .immersive-focus-layer .is-immersive-focused .card-image {
   display: block;
   width: 100%;
+  aspect-ratio: auto !important;
   margin: 0;
 }
 

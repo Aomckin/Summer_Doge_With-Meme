@@ -152,17 +152,29 @@ import { installSearchableTemplateSelectors } from "./searchable-template-select
 import { AppShellController } from "./app-shell";
 import {
   applyCardMotionPreset,
+  applyDrunkDragWake,
+  clearCardHoverState,
   isCardMotionPresetName,
   saveCardMotionPreset,
+  setDrunkCardViewportState,
+  setDrunkShakeHandler,
   storedCardMotionPreset,
+  triggerDrunkRipple,
   unbindMemeCardTilts,
   stopDrunkPhysics,
 } from "./card-tilt";
+import {
+  configureCardViewportLifecycle,
+  destroyCardViewportLifecycle,
+} from "./viewport-lifecycle";
 import { capabilitiesFor, type Capabilities } from "./auth";
 import { VaultManagerController } from "./vault-manager";
 import { PROFILE_DEFAULT_PRESET_ID, isVaultProfileName } from "./vault-profile";
 import { FilterScrollFadeController } from "./filter-scroll-fade";
 import { CascadeEntranceController } from "./cascade-entrance";
+import { RandomDrawController } from "./random-draw";
+import { TabletopLayoutController } from "./tabletop-layout";
+import { CardDragController } from "./card-drag";
 import { SpatialLightController } from "./spatial-light";
 
 const PAGE_SIZE_KEY = "meme-vault.page-size";
@@ -473,6 +485,9 @@ export class MemeVaultApp {
   private similarController: AbortController | null = null;
   private readonly vaultManager: VaultManagerController;
   private readonly appShell: AppShellController;
+  private readonly randomDraw: RandomDrawController;
+  private readonly tabletopLayout: TabletopLayoutController;
+  private readonly cardDrag: CardDragController;
   private readonly filterScrollFade: FilterScrollFadeController;
   private readonly cascadeEntrance: CascadeEntranceController;
   private readonly spatialLight: SpatialLightController;
@@ -524,6 +539,39 @@ export class MemeVaultApp {
     this.cascadeEntrance = new CascadeEntranceController(this.elements.memeGrid, {
       signal: this.abortController.signal,
     });
+    this.randomDraw = new RandomDrawController({
+      onReroll: () => {
+        void this.randomize();
+      },
+      onOpenViewer: (meme) => {
+        this.viewerMeme = meme;
+        this.viewerIndex = 0;
+        openImageViewer(this.elements, meme, 0);
+      },
+      onCopy: (meme, button) => {
+        void copySourceWithFeedback(memeCopySource(meme), button);
+      },
+    });
+    this.tabletopLayout = new TabletopLayoutController(
+      this.elements.memeGrid,
+      this.elements.tabletopToggleButton,
+      this.elements.tabletopScatterButton,
+    );
+    setDrunkShakeHandler(this.elements.memeGrid, () => {
+      showToast("别晃了，屏幕都要吐了", "info");
+    });
+    this.cardDrag = new CardDragController(this.elements.memeGrid, {
+      isDisabled: () => this.immersive.isActive(),
+      isTabletop: () => this.tabletopLayout.isActive(),
+      isDrunk: () => this.elements.memeGrid.dataset.cardMotion === "drunk",
+      onDragMove: (x, y, vx, vy, card) =>
+        applyDrunkDragWake(this.elements.memeGrid, x, y, vx, vy, card),
+      onDragRelease: (x, y) =>
+        triggerDrunkRipple(this.elements.memeGrid, x, y, 0.95),
+      onTabletopFocus: memeId => this.tabletopLayout.bringToFront(memeId),
+      onTabletopDrop: (memeId, x, y, rotate) =>
+        this.tabletopLayout.setDraggedPose(memeId, x, y, rotate),
+    });
     this.spatialLight = new SpatialLightController({
       signal: this.abortController.signal,
     });
@@ -565,6 +613,12 @@ export class MemeVaultApp {
     this.immersiveRandom = new ImmersiveRandomNavigator(this.elements.memeGrid);
     this.immersiveOccupancyGrid = new ImmersiveOccupancyGrid(this.elements.memeGrid);
     this.immersiveMedia = new ImmersiveMediaLoader(this.elements.memeGrid);
+    configureCardViewportLifecycle(this.elements.memeGrid, {
+      onViewportChange: (card, inViewport) => {
+        if (!inViewport) clearCardHoverState(card);
+        setDrunkCardViewportState(this.elements.memeGrid, card, inViewport);
+      },
+    });
     this.immersiveFocus = new ImmersiveFocusViewer(
       this.elements.memeGrid,
       this.immersiveMedia,
@@ -638,6 +692,8 @@ export class MemeVaultApp {
         onExit: () => this.immersiveFeed.stop(),
         onLayoutChanged: () => {
           if (document.documentElement.dataset.vaultMode === "immersive") {
+            this.randomDraw.close();
+            this.tabletopLayout.deactivate();
             this.cascadeEntrance.cancel();
             this.immersiveOccupancyGrid.activate();
             this.immersiveMedia.activate();
@@ -1004,6 +1060,11 @@ export class MemeVaultApp {
     this.memeMakerInstance = null;
     this.immersiveFeed.destroy();
     this.immersiveOccupancyGrid.destroy();
+    this.randomDraw.destroy();
+    this.tabletopLayout.destroy();
+    this.cardDrag.destroy();
+    destroyCardViewportLifecycle(this.elements.memeGrid);
+    setDrunkShakeHandler(this.elements.memeGrid);
     unbindMemeCardTilts(this.elements.memeGrid);
     stopDrunkPhysics(this.elements.memeGrid);
     delete document.documentElement.dataset.cardMotion;
@@ -1201,6 +1262,7 @@ export class MemeVaultApp {
       window.history.pushState(null, "", `/v/${vault.slug}`);
     }
     // 重置浏览状态：搜索、筛选、分页、选中与沉浸全部重新绑定当前仓库。
+    this.randomDraw.close();
     this.listController?.abort();
     this.cascadeEntrance.cancel();
     if (this.searchTimer) {
@@ -1350,10 +1412,32 @@ export class MemeVaultApp {
       const meme = collection.find((item) => item.id === id);
       if (copy && meme) {
         event.stopPropagation();
+        if (this.elements.memeGrid.dataset.cardMotion === "drunk" && card) {
+          const rect = card.getBoundingClientRect();
+          triggerDrunkRipple(
+            this.elements.memeGrid,
+            event.clientX || rect.left + rect.width / 2,
+            event.clientY || rect.top + rect.height / 2,
+            0.9,
+          );
+        }
         void copySourceWithFeedback(memeCopySource(meme), copy);
         return;
       }
       if (meme) {
+        if (this.elements.memeGrid.dataset.cardMotion === "drunk" && card) {
+          const rect = card.getBoundingClientRect();
+          triggerDrunkRipple(
+            this.elements.memeGrid,
+            event.clientX || rect.left + rect.width / 2,
+            event.clientY || rect.top + rect.height / 2,
+            0.65,
+          );
+        }
+        if (this.tabletopLayout.isActive()) {
+          const item = card?.closest<HTMLElement>(".immersive-layout-item");
+          if (item) item.style.zIndex = String(this.tabletopLayout.bringToFront(meme.id));
+        }
         this.selectMeme(meme);
       }
     });
@@ -1404,6 +1488,7 @@ export class MemeVaultApp {
           localStorage.setItem(CARD_SIZE_KEY, size);
           applyMemeCardSize(this.elements, size);
           applyCardMotionPreset(this.elements.memeGrid, storedCardMotionPreset(), { cardSize: size });
+          this.tabletopLayout.refresh();
           this.immersiveOccupancyGrid.refresh();
           this.immersiveMedia.refresh();
         }
@@ -1418,7 +1503,16 @@ export class MemeVaultApp {
       }
     });
     this.elements.browsingControls.addEventListener("click", (event) => {
-      if (!(event.target as Element).closest("[data-reshuffle]")) return;
+      const target = event.target as Element;
+      if (target.closest("[data-tabletop-toggle]")) {
+        this.tabletopLayout.toggle();
+        return;
+      }
+      if (target.closest("[data-tabletop-scatter]")) {
+        this.tabletopLayout.scatter();
+        return;
+      }
+      if (!target.closest("[data-reshuffle]")) return;
       this.state.shuffleSeed = shuffleSeed(this.state.shuffleSeed);
       this.state.page = 1;
       void this.reloadMemes();
@@ -2635,6 +2729,7 @@ export class MemeVaultApp {
             this.vaultIdParam(),
           );
       this.selectMeme(meme);
+      this.randomDraw.present(meme, this.state.memes, this.state.currentVault);
     } catch (error) {
       this.state.actionError = readableError(error);
       renderDetail(

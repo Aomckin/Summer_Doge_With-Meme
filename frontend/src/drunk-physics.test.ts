@@ -217,4 +217,124 @@ describe("DrunkPhysicsController", () => {
     expect(extraLarge.lift).toBeCloseTo(medium.lift * 2, 2);
     expect(extraLarge.tiltY).toBeCloseTo(medium.tiltY * 1.35, 2);
   });
+
+  it("gives shy cards reverse lean near pointer and reacts to ripples and drag wake", () => {
+    // First 6 calls -> 0 (phase=0 -> shy card); remaining calls -> 0.5 (friendly neighbor)
+    let calls = 0;
+    const harness = setup(() => (calls++ < 6 ? 0 : 0.5));
+    const shyCard = createCard(0);
+    const neighbor = createCard(180);
+    harness.container.append(shyCard, neighbor);
+    harness.controller.start();
+    harness.observer().emit([shyCard, neighbor]);
+
+    harness.container.dispatchEvent(new MouseEvent("pointermove", {
+      clientX: 250,
+      clientY: 50,
+      bubbles: true,
+    }));
+    harness.frames.shift()?.(0);
+    // Shy card leans away from pointer to the left; friendly neighbor leans right toward pointer
+    expect(numberVariable(shyCard, "--card-drunk-x")).toBeLessThan(-0.5);
+    expect(numberVariable(neighbor, "--card-drunk-x")).toBeGreaterThan(0);
+
+    // Drag wake skips dragged card (shyCard) and pushes neighbor strongly along +X wake velocity
+    const beforeNeighborX = numberVariable(neighbor, "--card-drunk-x");
+    harness.controller.applyWake(50, 50, 60, 0, shyCard);
+    harness.frames.shift()?.(16);
+    expect(numberVariable(neighbor, "--card-drunk-x")).toBeGreaterThan(beforeNeighborX);
+
+    // Ripple emits radial impulse
+    const beforeShyLift = numberVariable(shyCard, "--card-drunk-lift");
+    harness.controller.triggerRipple(120, 50, 1.2);
+    harness.frames.shift()?.(32);
+    expect(numberVariable(shyCard, "--card-drunk-lift")).not.toBe(beforeShyLift);
+  });
+
+  it("sobers cards temporarily and notifies callback when shaken rapidly back and forth", () => {
+    let clock = 1000;
+    const onShakeSober = vi.fn();
+    const container = document.createElement("section");
+    const frames: FrameRequestCallback[] = [];
+    let observer: FakeIntersectionObserver | null = null;
+    const controller = new DrunkPhysicsController(container, {
+      finePointer: true,
+      reducedMotion: false,
+      now: () => clock,
+      onShakeSober,
+      random: () => 0.5,
+      requestFrame: cb => {
+        frames.push(cb);
+        return frames.length;
+      },
+      cancelFrame: () => {
+        frames.length = 0;
+      },
+      createObserver: cb => {
+        observer = new FakeIntersectionObserver(cb);
+        return observer;
+      },
+    });
+    const card = createCard(0);
+    container.append(card);
+    controller.start();
+    observer!.emit([card]);
+    controller.triggerRipple(0, 50, 1.5);
+    frames.shift()?.(0);
+    const preShakeX = Math.abs(numberVariable(card, "--card-drunk-x"));
+    expect(preShakeX).toBeGreaterThan(0);
+
+    const xs = [100, 180, 100, 180, 100, 180, 100];
+    for (const clientX of xs) {
+      clock += 40;
+      container.dispatchEvent(new MouseEvent("pointermove", {
+        clientX,
+        clientY: 50,
+        bubbles: true,
+      }));
+    }
+    expect(onShakeSober).toHaveBeenCalledTimes(1);
+    frames.shift()?.(16);
+    expect(Math.abs(numberVariable(card, "--card-drunk-x"))).toBeLessThan(preShakeX);
+  });
+
+  it("pauses physics animation frames and clears active drunk layer when document is hidden", () => {
+    const cancelFrame = vi.fn(() => {
+      frames.length = 0;
+    });
+    const frames: FrameRequestCallback[] = [];
+    const container = document.createElement("section");
+    let observer: FakeIntersectionObserver | null = null;
+    const controller = new DrunkPhysicsController(container, {
+      finePointer: true,
+      reducedMotion: false,
+      random: () => 0.5,
+      requestFrame: cb => {
+        frames.push(cb);
+        return frames.length;
+      },
+      cancelFrame,
+      createObserver: cb => {
+        observer = new FakeIntersectionObserver(cb);
+        return observer;
+      },
+    });
+    const card = createCard(0);
+    container.append(card);
+    controller.start();
+    observer!.emit([card]);
+    frames.shift()?.(100);
+    expect(card.dataset.drunkPhysics).toBe("ready");
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(cancelFrame).toHaveBeenCalled();
+    expect(card.dataset.drunkPhysics).toBeUndefined();
+    expect(frames).toHaveLength(0);
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(frames).toHaveLength(1);
+    controller.stop();
+  });
 });

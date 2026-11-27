@@ -2929,4 +2929,162 @@ describe("MemeVaultApp", () => {
 
     app.destroy();
   });
+
+  it("opens random draw ritual overlay, rolls thumbnails, rerolls, and opens viewer cleanly", async () => {
+    vi.useFakeTimers();
+    const first = makeMeme(1, "奖池一号");
+    const second = makeMeme(2, "奖池二号");
+    const third = makeMeme(3, "天选一抽");
+    const rerolled = makeMeme(4, "再来一发");
+    const getRandomMeme = vi.fn()
+      .mockResolvedValueOnce(third)
+      .mockResolvedValueOnce(rerolled);
+    const api = makeApi({
+      listMemes: vi.fn().mockResolvedValue([first, second]),
+      listMemePage: vi.fn().mockResolvedValue({
+        items: [first, second],
+        total: 2,
+        page: 1,
+        page_size: 24,
+        total_pages: 1,
+        sort: "default",
+        shuffle_seed: null,
+      }),
+      getRandomMeme,
+    });
+    const app = new MemeVaultApp(root(), api);
+    await app.start();
+
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
+    button("随机一个").click();
+    await vi.waitFor(() => expect(document.querySelector("[data-random-draw]")).not.toBeNull());
+    const overlay = document.querySelector<HTMLElement>("[data-random-draw]")!;
+    expect(overlay.dataset.drawStage).toBe("rolling");
+    const firstRollSrc = overlay.querySelector<HTMLImageElement>("[data-draw-reel-image]")?.getAttribute("src");
+
+    await vi.runAllTimersAsync();
+    expect(overlay.dataset.drawStage).toBe("revealed");
+    expect(overlay.querySelector("#random-draw-title")?.textContent).toBe("天选一抽");
+
+    randomSpy.mockReturnValue(0.99);
+    overlay.querySelector<HTMLButtonElement>("[data-draw-reroll]")?.click();
+    await vi.waitFor(() => expect(overlay.dataset.drawStage).toBe("rolling"));
+    const secondRollSrc = overlay.querySelector<HTMLImageElement>("[data-draw-reel-image]")?.getAttribute("src");
+    expect(secondRollSrc).not.toBe(firstRollSrc);
+    await vi.runAllTimersAsync();
+    expect(getRandomMeme).toHaveBeenCalledTimes(2);
+    expect(overlay.querySelector("#random-draw-title")?.textContent).toBe("再来一发");
+
+    overlay.querySelector<HTMLButtonElement>("[data-draw-viewer]")?.click();
+    expect(document.querySelector("[data-random-draw]")).toBeNull();
+    expect(document.querySelector<HTMLDialogElement>("#image-viewer-dialog")?.open).toBe(true);
+
+    app.destroy();
+  });
+
+  it("toggles tabletop layout, scatters cards, supports dragging in waterfall and tabletop modes", async () => {
+    vi.useFakeTimers();
+    const first = makeMeme(1, "桌面一号");
+    const second = makeMeme(2, "桌面二号");
+    const api = makeApi({
+      listMemes: vi.fn().mockResolvedValue([first, second]),
+      listMemePage: vi.fn().mockResolvedValue({
+        items: [first, second],
+        total: 2,
+        page: 1,
+        page_size: 24,
+        total_pages: 1,
+        sort: "default",
+        shuffle_seed: null,
+      }),
+    });
+    const app = new MemeVaultApp(root(), api);
+    await app.start();
+
+    const grid = document.querySelector<HTMLElement>("#meme-grid")!;
+    const cardPhysics = document.querySelector<HTMLElement>('.meme-card[data-meme-id="1"]')?.closest<HTMLElement>(".meme-card-physics")!;
+    const cardButton = document.querySelector<HTMLElement>('.meme-card[data-meme-id="1"] [data-open-meme]')!;
+
+    // Drag in normal waterfall mode: updates --card-drag-x/y and snaps back on release without selecting card
+    cardButton.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 148, clientY: 136 }));
+    expect(cardPhysics.classList.contains("is-card-dragging")).toBe(true);
+    expect(cardPhysics.style.getPropertyValue("--card-drag-x")).toBe("48.0px");
+    expect(cardPhysics.style.getPropertyValue("--card-drag-y")).toBe("36.0px");
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 148, clientY: 136 }));
+    cardButton.click();
+    expect(document.querySelector(".detail-content")).toBeNull();
+    expect(cardPhysics.classList.contains("is-drag-returning")).toBe(true);
+    await vi.runAllTimersAsync();
+    expect(cardPhysics.style.getPropertyValue("--card-drag-x")).toBe("");
+
+    // Toggle tabletop layout ("桌上摊牌")
+    const toggle = document.querySelector<HTMLButtonElement>("[data-tabletop-toggle]")!;
+    const scatter = document.querySelector<HTMLButtonElement>("[data-tabletop-scatter]")!;
+    toggle.click();
+    expect(grid.dataset.tabletop).toBe("active");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(scatter.hidden).toBe(false);
+    const firstItem = document.querySelector<HTMLElement>('[data-immersive-layout-id="1"]')!;
+    expect(firstItem.classList.contains("tabletop-card-item")).toBe(true);
+    const initialX = firstItem.style.getPropertyValue("--tabletop-x");
+    expect(initialX).not.toBe("");
+
+    // Drag in tabletop mode: keeps dragged offset and raises z-index
+    cardButton.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 175, clientY: 160 }));
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 175, clientY: 160 }));
+    expect(cardPhysics.style.getPropertyValue("--card-drag-x")).toBe("75.0px");
+    expect(cardPhysics.style.getPropertyValue("--card-drag-y")).toBe("60.0px");
+    expect(Number(firstItem.style.zIndex)).toBeGreaterThan(20);
+
+    // Scatter resets dragged positions cleanly
+    scatter.click();
+    expect(cardPhysics.style.getPropertyValue("--card-drag-x")).toBe("");
+
+    // Entering immersive mode cleanly turns tabletop off
+    document.querySelector<HTMLButtonElement>("#open-immersive")?.click();
+    expect(grid.dataset.tabletop).toBeUndefined();
+
+    app.destroy();
+  });
+
+  it("applies drunk drag swing and elastic return when card motion preset is drunk", async () => {
+    vi.useFakeTimers();
+    localStorage.setItem("meme-vault.card-motion-preset", "drunk");
+    const first = makeMeme(1, "假酒一号");
+    const second = makeMeme(2, "假酒二号");
+    const api = makeApi({
+      listMemes: vi.fn().mockResolvedValue([first, second]),
+      listMemePage: vi.fn().mockResolvedValue({
+        items: [first, second],
+        total: 2,
+        page: 1,
+        page_size: 24,
+        total_pages: 1,
+        sort: "default",
+        shuffle_seed: null,
+      }),
+    });
+    const app = new MemeVaultApp(root(), api);
+    await app.start();
+
+    const cardPhysics = document.querySelector<HTMLElement>('.meme-card[data-meme-id="1"]')?.closest<HTMLElement>(".meme-card-physics")!;
+    const cardButton = document.querySelector<HTMLElement>('.meme-card[data-meme-id="1"] [data-open-meme]')!;
+    expect(document.querySelector("#meme-grid")?.getAttribute("data-card-motion")).toBe("drunk");
+
+    cardButton.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 190, clientY: 140 }));
+    expect(cardPhysics.classList.contains("is-card-drunk-dragging")).toBe(true);
+    expect(Math.abs(Number.parseFloat(cardPhysics.style.getPropertyValue("--card-drag-rotate")))).toBeGreaterThan(8);
+
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 190, clientY: 140 }));
+    expect(cardPhysics.classList.contains("is-card-drunk-dragging")).toBe(false);
+    expect(cardPhysics.classList.contains("is-card-drunk-returning")).toBe(true);
+
+    await vi.runAllTimersAsync();
+    expect(cardPhysics.classList.contains("is-card-drunk-returning")).toBe(false);
+
+    app.destroy();
+  });
 });

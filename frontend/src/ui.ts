@@ -3,6 +3,7 @@ import { hasCapability, profileForVault } from "./vault-profile";
 import { clampPage, memePageSizeOptions, paginationMarkup } from "./pagination";
 import { memeCopySource } from "./meme-actions";
 import { bindMemeCardTilts, storedCardMotionPreset, unbindMemeCardTilts } from "./card-tilt";
+import { syncCardViewportLifecycle } from "./viewport-lifecycle";
 import type { InfiniteFeedState } from "./immersive/immersive-feed";
 import { probeAuthAfterMediaError } from "./api";
 
@@ -50,6 +51,8 @@ export interface AppElements {
   profileFilters: HTMLElement;
   libraryHeading: HTMLElement;
   browsingControls: HTMLElement;
+  tabletopToggleButton: HTMLButtonElement;
+  tabletopScatterButton: HTMLButtonElement;
   listStatus: HTMLElement;
   memeGrid: HTMLElement;
   immersiveFeedStatus: HTMLElement;
@@ -247,6 +250,8 @@ export function mountShell(root: HTMLElement): AppElements {
           <div id="browsing-controls" class="browsing-controls" aria-label="资料库视图设置">
             <span class="browsing-controls-label">视图</span>
             <button type="button" class="button button-ghost" data-add-library-to-post hidden>添加到帖文</button>
+            <button type="button" class="button button-ghost" data-tabletop-toggle aria-pressed="false">桌上摊牌</button>
+            <button type="button" class="button button-ghost" data-tabletop-scatter hidden>重摊桌面</button>
             <label>顺序
               <select data-list-sort aria-label="资料库顺序">
                 <option value="default">默认顺序</option>
@@ -602,6 +607,8 @@ export function mountShell(root: HTMLElement): AppElements {
     profileFilters: required(root, "#profile-filters"),
     libraryHeading: required(root, "#library-heading"),
     browsingControls: required(root, "#browsing-controls"),
+    tabletopToggleButton: required(root, "[data-tabletop-toggle]"),
+    tabletopScatterButton: required(root, "[data-tabletop-scatter]"),
     listStatus: required(root, "#list-status"),
     memeGrid: required(root, "#meme-grid"),
     immersiveFeedStatus: required(root, "[data-infinite-feed-status]"),
@@ -865,12 +872,15 @@ export function memeCardMarkup(
   score?: number,
   showQuickActions = true,
   preferThumbnail = false,
+  deferMedia = false,
 ): string {
   const thumbnail = meme.thumbnail_url ?? meme.image_url;
   const image = !preferThumbnail && cardSize === "extra-large" ? meme.image_url : thumbnail;
   const copySource = memeCopySource(meme);
   const isGif = (meme.images[0]?.mime_type ?? meme.mime_type)
     .toLowerCase().startsWith("image/gif");
+  const safeWidth = Math.max(1, Math.round(meme.width) || 300);
+  const safeHeight = Math.max(1, Math.round(meme.height) || 300);
   const focusImages = meme.images?.length
     ? meme.images
     : [{
@@ -889,6 +899,9 @@ export function memeCardMarkup(
       data-alt="${escapeHtml(`${meme.title} ${index + 1}/${focusImages.length}`)}"
     ></span>
   `).join("");
+  const mediaElement = deferMedia
+    ? ""
+    : `<img data-card-image data-thumbnail-src="${escapeHtml(thumbnail)}" data-original-src="${escapeHtml(meme.image_url)}" src="${escapeHtml(image)}" alt="${escapeHtml(meme.title)}" width="${meme.width}" height="${meme.height}" decoding="async" loading="lazy">`;
   return `
     <div class="immersive-layout-item gallery-layout-item" data-immersive-layout-id="${meme.id}">
       <div class="meme-card-physics">
@@ -901,8 +914,18 @@ export function memeCardMarkup(
         >
           ${selected ? '<span class="card-selected-indicator" aria-hidden="true">✓</span>' : ""}
           <button class="meme-card-main" type="button" data-open-meme aria-label="查看 ${escapeHtml(meme.title)}">
-            <span class="card-image">
-              <img data-card-image data-thumbnail-src="${escapeHtml(thumbnail)}" data-original-src="${escapeHtml(meme.image_url)}" src="${escapeHtml(image)}" alt="${escapeHtml(meme.title)}" width="${meme.width}" height="${meme.height}" loading="lazy">
+            <span
+              class="card-image"
+              style="aspect-ratio: ${safeWidth} / ${safeHeight}"
+              data-media-host
+              data-thumbnail-src="${escapeHtml(thumbnail)}"
+              data-original-src="${escapeHtml(meme.image_url)}"
+              data-media-alt="${escapeHtml(meme.title)}"
+              data-media-width="${meme.width}"
+              data-media-height="${meme.height}"
+              data-media-gif="${isGif ? "true" : "false"}"
+            >
+              ${mediaElement}
               <span class="image-fallback" aria-hidden="true">图片不可用</span>
               ${isGif || meme.image_count > 1 ? `<span class="card-media-badges">${isGif ? '<span class="media-type-badge">GIF</span>' : ""}${meme.image_count > 1 ? `<span class="image-count-badge">${meme.image_count} 张</span>` : ""}</span>` : ""}
             </span>
@@ -1083,8 +1106,12 @@ export function renderLibrary(
         meme.id === state.selectedMeme?.id,
         state.cardSize,
         state.searchMode === "semantic" ? state.semanticScores[meme.id] : undefined,
+        true,
+        false,
+        true,
       ))
       .join("");
+    syncCardViewportLifecycle(elements.memeGrid);
     bindImageFallbacks(elements.memeGrid);
     bindMemeCardTilts(elements.memeGrid);
   }
@@ -1107,7 +1134,9 @@ export function renderImmersiveFeed(
     scores[meme.id],
     true,
     true,
+    true,
   )).join("");
+  syncCardViewportLifecycle(elements.memeGrid);
   bindImageFallbacks(elements.memeGrid);
   bindMemeCardTilts(elements.memeGrid);
 }
@@ -1128,9 +1157,10 @@ export function appendImmersiveFeed(
     scores[meme.id],
     true,
     true,
+    true,
   )).join("");
-  bindImageFallbacks(template.content);
   elements.memeGrid.append(template.content);
+  syncCardViewportLifecycle(elements.memeGrid);
   bindMemeCardTilts(elements.memeGrid);
 }
 
@@ -1173,7 +1203,7 @@ export function renderMemeCard(
   }
   const template = document.createElement("template");
   const size = elements.memeGrid.dataset.cardSize as MemeCardSize | undefined;
-  template.innerHTML = memeCardMarkup(meme, selected, size ?? "medium").trim();
+  template.innerHTML = memeCardMarkup(meme, selected, size ?? "medium", undefined, true, false, true).trim();
   const replacement = template.content.firstElementChild;
   if (!(replacement instanceof HTMLElement)) {
     return;
@@ -1184,6 +1214,7 @@ export function renderMemeCard(
   }
   unbindMemeCardTilts(currentItem);
   currentItem.replaceWith(replacement);
+  syncCardViewportLifecycle(elements.memeGrid);
   bindImageFallbacks(replacement);
   bindMemeCardTilts(elements.memeGrid);
 }
@@ -1193,16 +1224,7 @@ export function applyMemeCardSize(
   size: MemeCardSize,
 ): void {
   elements.memeGrid.dataset.cardSize = size;
-  for (const image of elements.memeGrid.querySelectorAll<HTMLImageElement>("[data-card-image]")) {
-    const source = size === "extra-large"
-      ? image.dataset.originalSrc
-      : image.dataset.thumbnailSrc;
-    if (source && image.getAttribute("src") !== source) {
-      image.hidden = false;
-      image.parentElement?.classList.remove("is-broken");
-      image.src = source;
-    }
-  }
+  syncCardViewportLifecycle(elements.memeGrid);
 }
 
 function detailImage(meme: MemeResponse, state: AppState): string {

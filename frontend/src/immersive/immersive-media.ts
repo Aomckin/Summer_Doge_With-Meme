@@ -1,3 +1,5 @@
+import { preloadImageUrl } from "../viewport-lifecycle";
+
 export type ImmersiveMediaState =
   | "thumbnail"
   | "loading-original"
@@ -10,12 +12,7 @@ export interface ImmersiveMediaLoaderOptions {
 }
 
 function defaultLoadOriginal(url: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const probe = new Image();
-    probe.onload = () => resolve();
-    probe.onerror = () => reject(new Error(`Unable to load original media: ${url}`));
-    probe.src = url;
-  });
+  return preloadImageUrl(url);
 }
 
 export class ImmersiveMediaLoader {
@@ -97,6 +94,9 @@ export class ImmersiveMediaLoader {
   }
 
   private async upgrade(image: HTMLImageElement): Promise<void> {
+    if (!image.isConnected) return;
+    const card = image.closest<HTMLElement>("[data-meme-id]");
+    if (card?.dataset.viewportZone === "far") return;
     const original = image.dataset.originalSrc;
     if (!original) return;
     const state = image.dataset.immersiveMediaState as ImmersiveMediaState | undefined;

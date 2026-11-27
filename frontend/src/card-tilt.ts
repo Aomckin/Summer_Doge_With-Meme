@@ -45,6 +45,7 @@ export interface CardTiltEnvironment {
   cancelFrame?: (handle: number) => void;
   preset?: CardMotionPresetName;
   cardSize?: MemeCardSize;
+  onShakeSober?: () => void;
 }
 
 const RETURN_ROTATION_MS = 180;
@@ -52,7 +53,10 @@ const RETURN_LIFT_MS = 300;
 const POSITION_EPSILON = 0.02;
 const ROTATION_EPSILON = 0.02;
 const boundCards = new WeakMap<HTMLElement, () => void>();
+const hoverCleanups = new WeakMap<HTMLElement, () => void>();
 const drunkControllers = new WeakMap<HTMLElement, DrunkPhysicsController>();
+const drunkShakeHandlers = new WeakMap<HTMLElement, () => void>();
+const containerVisibilityCleanups = new WeakMap<ParentNode, () => void>();
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
@@ -255,9 +259,29 @@ export function bindCardTilt(
     }, RETURN_ROTATION_MS);
   };
 
+  const clearHover = (): void => {
+    bounds = null;
+    clearReturnTimer();
+    if (frame !== null) {
+      cancelFrame(frame);
+      frame = null;
+    }
+    targetX = 0;
+    targetY = 0;
+    targetRotateX = 0;
+    targetRotateY = 0;
+    currentX = 0;
+    currentY = 0;
+    currentRotateX = 0;
+    currentRotateY = 0;
+    writeTransformVariables();
+    card.classList.remove("is-card-lifted", "is-card-tracking", "is-card-returning");
+  };
+
   card.addEventListener("pointerenter", enter);
   card.addEventListener("pointermove", move);
   card.addEventListener("pointerleave", leave);
+  hoverCleanups.set(card, clearHover);
 
   const cleanup = (): void => {
     clearReturnTimer();
@@ -269,22 +293,44 @@ export function bindCardTilt(
     card.removeEventListener("pointerleave", leave);
     card.classList.remove("is-card-lifted", "is-card-tracking", "is-card-returning");
     delete card.dataset.cardTilt;
+    hoverCleanups.delete(card);
     boundCards.delete(card);
   };
   boundCards.set(card, cleanup);
   return cleanup;
 }
 
+export function clearCardHoverState(card: HTMLElement): void {
+  hoverCleanups.get(card)?.();
+}
+
 export function unbindMemeCardTilts(container: ParentNode): void {
+  containerVisibilityCleanups.get(container)?.();
+  containerVisibilityCleanups.delete(container);
   for (const card of container.querySelectorAll<HTMLElement>(".meme-card[data-meme-id]")) {
     boundCards.get(card)?.();
   }
+}
+
+function ensureVisibilityCleanup(container: ParentNode): void {
+  if (typeof document === "undefined" || containerVisibilityCleanups.has(container)) return;
+  const onVisibilityChange = (): void => {
+    if (!document.hidden) return;
+    for (const card of container.querySelectorAll<HTMLElement>(".meme-card.is-card-lifted, .meme-card.is-card-returning")) {
+      hoverCleanups.get(card)?.();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  containerVisibilityCleanups.set(container, () => {
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+  });
 }
 
 export function bindMemeCardTilts(
   container: ParentNode,
   environment: CardTiltEnvironment = {},
 ): void {
+  ensureVisibilityCleanup(container);
   const preset = environment.preset ?? storedCardMotionPreset();
   const cardSize = container instanceof HTMLElement
     ? container.dataset.cardSize as MemeCardSize | undefined
@@ -324,6 +370,9 @@ function syncDrunkPhysics(
   preset: CardMotionPresetName,
   environment: Omit<CardTiltEnvironment, "preset">,
 ): void {
+  if (environment.onShakeSober) {
+    drunkShakeHandlers.set(container, environment.onShakeSober);
+  }
   const existing = drunkControllers.get(container);
   if (preset !== "drunk") {
     existing?.stop();
@@ -339,8 +388,42 @@ function syncDrunkPhysics(
     reducedMotion: environment.reducedMotion,
     requestFrame: environment.requestFrame,
     cancelFrame: environment.cancelFrame,
+    onShakeSober: () => drunkShakeHandlers.get(container)?.(),
   });
   if (controller.start()) drunkControllers.set(container, controller);
+}
+
+export function setDrunkShakeHandler(container: HTMLElement, callback?: () => void): void {
+  if (callback) drunkShakeHandlers.set(container, callback);
+  else drunkShakeHandlers.delete(container);
+}
+
+export function triggerDrunkRipple(
+  container: HTMLElement,
+  originX: number,
+  originY: number,
+  intensity = 1,
+): void {
+  drunkControllers.get(container)?.triggerRipple(originX, originY, intensity);
+}
+
+export function applyDrunkDragWake(
+  container: HTMLElement,
+  originX: number,
+  originY: number,
+  vx: number,
+  vy: number,
+  excludeCard?: HTMLElement | null,
+): void {
+  drunkControllers.get(container)?.applyWake(originX, originY, vx, vy, excludeCard);
+}
+
+export function setDrunkCardViewportState(
+  container: HTMLElement,
+  card: HTMLElement,
+  visible: boolean,
+): void {
+  drunkControllers.get(container)?.setCardVisible(card, visible);
 }
 
 export function stopDrunkPhysics(container: HTMLElement): void {

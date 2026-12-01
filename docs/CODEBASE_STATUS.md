@@ -26,6 +26,8 @@ Windows 根目录快捷启动会在前端构建缺失或源码更新时先重建
 - **空间光与背景微光呼吸**：新增 `SpatialLightController`（rAF 节流指针追踪），联动 `.appearance-backdrop::after` 与 `.library` 表层随动聚光灯，严格乘以 `--appearance-glow-strength` 并响应 `prefers-reduced-motion`、粗指针、沉浸模式和 `data-card-motion="off"` 停用；`.appearance-glow` 增加 16s 低饱和呼吸律动。
 - **壳层质感与交互反馈补全**：桌面端顶栏升级为悬浮玻璃晶岛（`immersive` 模式下彻底收起边距与高度），筛选台增加渐变流光边框与激活 Chip 发光圆点；卡片增加内层 `.meme-card-main:active` 80ms 实体按压微缩放、220ms `--ease-emphasized` 悬停文字遮罩曲线、选中指示器弹簧弹出；详情切换仅在更换 Meme 时触发 `data-detail-enter` 入场动画，AI 分析与文案生成期间在真实忙碌容器通过 `[data-ai-busy="true"]` 展示扫描流光。
 - **详情侧栏标签页重构与沉浸式原图查看器**：`#detail-panel` 保持主预览图全宽自然比例展示、合并尺寸/大小摘要并修正 `.button-secondary` 链接蓝字与下划线，下部扩展功能收纳为按 Vault 能力门控的 `.detail-tabs`（`关联与相似` / `AI 与文案` / `信息与管理`，保留 DOM 节点以兼容控制器挂载并在重绘时维持激活标签）；`#image-viewer-dialog` 重构为无框毛玻璃居中浮层，通过 `--viewer-aspect` 与 `--viewer-natural-width` 按视口比例自适应放大/缩放居中展示并配底部悬浮药丸控制条，单图时自动隐藏不可用的左右翻页按钮。
+- **随机抽卡仪式、桌上摊牌、主页卡片拖动与「喝了假酒」物理升级**：新增 `random-draw.ts`（`RandomDrawController`）为「随机一个」提供 Fisher-Yates 随机洗牌轮播揭晓与一键重抽/大图浮层；新增 `tabletop-layout.ts`（`TabletopLayoutController`）在主页 `#browsing-controls` 提供「桌上摊牌」与「重摊桌面」散落布局；新增 `card-drag.ts`（`CardDragController`）驱动 `.meme-card-physics` 指针拖动（默认瀑布流下松手 Q 弹回弹、桌上摊牌模式下保留摆牌位置与置顶层序，移动超过 6px 才抑制单击防误触）。`DrunkPhysicsController` 新增指针速度二阶弹簧气浪、约 20%「害羞躲人」反偏性格、点击/复制/拖卡「酒嗝震荡波」、随浏览升温的醉意系数与急晃醒酒暂歇提示，并与 `CardDragController` 联动实现醉酒大摆幅拖动（仅拖动中的单卡保留双色荧光描边）、拖卡气浪推开周边卡片及额外弹性回弹；同步通过 `@property { inherits: false }` 隔离自定义属性、移除每帧动态 `box-shadow` 与 `preserve-3d` 重绘、`transition-property` 绕开 CSS 过渡重建、`contain: layout style`、`rootMargin: "24px"` 紧视口裁切及 AABB 预筛选与脏值跳过，将动画保持在合成器线程。
+- **三态视口虚拟化与媒体生命周期**：新增 `viewport-lifecycle.ts`（`CardViewportLifecycle`）在 `#meme-grid` 建立统一的双 `IntersectionObserver` 视口感知模型，将卡片划分为**实际视口（`24px 0px`） / 预加载缓冲区（可配置，默认 `480px 0px`） / 远端区域**：视口内完整渲染（保留超大卡片原图与 GIF 实时播放）、缓冲区按迟滞延迟预加载并保持 GIF 静态封面不后台播帧、离屏超过卸载延迟后从远端区域卸载 `<img data-card-image>` 释放解码位图与 GPU 纹理，同时借助 `.card-image` 固定 `aspect-ratio` 维持瀑布流列高与滚动零抖动，并在离开视口或页面切至后台（`visibilitychange`）时联动 `DrunkPhysicsController` 与 `card-tilt.ts` 立即停止物理计算、撤销 `will-change: transform` 与取消投机预加载。
 
 ## v2.0.4 前端架构治理与体验优化（已完成）
 
@@ -405,9 +407,9 @@ POST /api/memes/{id}/enrichment 或 EnrichmentJob
 - Job 协调线程是唯一 SQLite 写入者；外部请求线程只读图片并调用 Provider。429、5xx、网络和超时按 Provider 上限退避重试，支持 Retry-After；其他 4xx 不重试。
 - 工作台显示完整图片组和当前值/建议值，支持筛选、字段选择、全部采用、拒绝、重分析、来源筛选、过期警告、A/S/R/J/K/方向键及 IME 保护。
 - 第一版安全批量操作只自动采用未过期建议中的新增标签；覆盖标题/描述、删除标签和改模板必须逐项确认。
+- 本地 Luna 批次导出与候选导入流程已退役。审核台仍可筛选和审核已有的 Luna 建议。
 
 ### 文案实验室与 AI 文案
-- 本地 Luna 批次导出与候选导入流程已退役。审核台仍可筛选和审核已有的 Luna 建议。
 
 ```text
 GET/POST/PATCH/DELETE /api/memes/{meme_id}/captions...

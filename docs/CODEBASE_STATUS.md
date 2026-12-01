@@ -1,6 +1,6 @@
 # Meme Vault 代码现状速览
 
-> 最后更新于 2026-11-26。本文只描述已经落地的代码。
+> 最后更新于 2026-11-27。本文只描述已经落地的代码。
 
 ## v2.2.0 Publisher Bridge
 
@@ -19,6 +19,8 @@
 Windows 根目录快捷启动会在前端构建缺失或源码更新时先重建。前端入口 HTML 要求浏览器重新验证缓存。
 
 ## v2.1.0 前端视觉与交互升级（已合入主线）
+
+正式前端统一维护在 `frontend/`，由根目录启动器构建并通过 FastAPI 托管 `frontend/dist/`。独立预览已退役，源代码和验收记录保留在 Git 提交 `d99ea10`。
 
 - **全视口瀑布流级联与滚动入场**：`CascadeEntranceController` 覆盖全部可视区域多行按拓扑排序（top → left）错峰入场，支持 `IntersectionObserver` 滚动发现、`WeakSet` 防回滚重播、MutationObserver 并发竞态防护及 `focusin` / `pointerenter` 立即解除；动画仅使用独立 CSS `translate` 与 `scale`，不覆盖 `card-tilt.ts` 的 `transform` 物理矩阵。
 - **空间光与背景微光呼吸**：新增 `SpatialLightController`（rAF 节流指针追踪），联动 `.appearance-backdrop::after` 与 `.library` 表层随动聚光灯，严格乘以 `--appearance-glow-strength` 并响应 `prefers-reduced-motion`、粗指针、沉浸模式和 `data-card-motion="off"` 停用；`.appearance-glow` 增加 16s 低饱和呼吸律动。

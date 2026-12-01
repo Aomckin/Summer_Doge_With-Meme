@@ -110,7 +110,7 @@ Windows 根目录快捷启动会在前端构建缺失或源码更新时先重建
 - 手动弱关联：完整 Meme 之间建立双向、直接且不传递的边；支持搜索、多选批量添加和单条移除。
 - Template 系统：网页 CRUD、Meme 手动归类、单张参考图、管理界面双侧缩略图预览、原子创建、独立图像向量模型和 Top-10 视觉候选。
 - Meme 制作器：在 Template/Local 底图、最多 20 个自由文本框和完整文字/输出能力之上，支持最多 30 个 PNG/JPEG/WEBP 图片层；可多选文件导入、拖放、剪贴板粘贴、从底图创建，独立移动/Resize/Crop/Fit/Fill/透明度/替换/排序，并进入 50 步 Undo/Redo。PNG Preview/Export/Save 共用同一 Renderer；无后端渲染或 AI 调用。
-- AI 元数据整理：网页单项、Provider 批量 Job 与 Luna 离线候选统一写入 `MemeEnrichmentSuggestion`；Luna 导入直接进入人工审核池，不再经过 dry-run/CLI apply；建议创建和拒绝不修改 Meme，网页审核可按字段安全采用并写审计。
+- AI 元数据整理：网页单项与 Provider 批量 Job 统一写入 `MemeEnrichmentSuggestion`。建议创建和拒绝不修改 Meme，网页审核可按字段采用并写审计。
 - 持久化 EnrichmentJob：支持全部、当前筛选、缺描述/标签/模板、文件名标题、从未分析和过期建议范围；1/2/4/8 并发、取消、失败重试、启动中断恢复和 Token 统计。
 - 网页内 API 设置：维护 AI 提供商、图片分析模型和独立的模板视觉检索模型；密钥加密落盘。
 - 文案实验室：每个 Meme 可保存多条独立文案；详情页支持统一编辑器、场景/语气/长度、复制、编辑、删除、未保存提醒，以及 AI 临时生成和草稿改写。
@@ -204,7 +204,7 @@ SQLite 启动时先由 ORM 创建新表，再以 `INSERT ... SELECT ... WHERE NO
 - 新建含参考图模板通过单次事务完成文件保存、独立图片向量化和模板写入；任一步失败都会回滚记录并清理新文件。
 - `qwen3-vl-embedding` 请求只发送 Base64 Data URI，独立图片模式不启用融合，接受单个 `type=image` 或 `type=vl` 向量；旧 `tongyi-embedding-vision` 保持兼容。通用 `embed_multimodal` 为后续 Meme 融合向量保留独立入口。
 - `meme_ai_analyses` 保存一条完整 Meme 对应的一次组级建议快照；`suggested_title` 可空以兼容升级前的历史分析。
-- `meme_enrichment_suggestions` 保存 Luna/Provider/手动导入的标题、描述、标签增删和已有模板建议、生成来源、模型快照、字段置信度、状态、稳定 source hash 与审核时间；历史保留，旧 pending 可标记 superseded。
+- `meme_enrichment_suggestions` 保存 Provider、历史 Luna 批次及手动导入记录的标题、描述、标签增删和已有模板建议、生成来源、模型快照、字段置信度、状态、稳定 source hash 与审核时间；历史保留，旧 pending 可标记 superseded。
 - `enrichment_jobs` / `enrichment_job_items` 保存批量范围、分析字段、模型快照、并发、计数、Token、失败明细和 Suggestion 关联；`enrichment_audits` 保存创建、拒绝和 Apply 的字段及前后快照。
 - `ai_providers`、`ai_models` 保存提供商、图片分析模型和独立图像向量模型设置。
 - API Key 使用 Fernet 加密；密钥默认位于被忽略的 `data/.ai_settings.key`。
@@ -390,10 +390,9 @@ POST /api/memes/{meme_id}/analyze
 ### v0.6.1 统一元数据整理
 
 ```text
-POST /api/memes/{id}/enrichment 或 EnrichmentJob / Luna importer
+POST /api/memes/{id}/enrichment 或 EnrichmentJob
   -> MemeEnrichmentService 读取完整有序图片组和当前元数据
-  -> Provider 或 Luna 生成统一 Candidate
-  -> Luna importer 直接创建 pending Suggestion
+  -> Provider 生成 Candidate
   -> 规范化标签并按名称解析已有模板
   -> 保存 MemeEnrichmentSuggestion；不修改 Meme、不使 embedding stale
   -> 审核台按字段 Apply
@@ -404,10 +403,11 @@ POST /api/memes/{id}/enrichment 或 EnrichmentJob / Luna importer
 - source hash 固定包含标题、描述、排序标签、模板 ID 和全部图片的 position/file_hash；Meme 后续变化会把待审候选标为 stale，默认拒绝 Apply。
 - Provider Prompt 允许标题/描述返回 null，优先复用最多 500 个已有标签，只按已有模板名称返回结果，不要求模型生成伪精确置信度。
 - Job 协调线程是唯一 SQLite 写入者；外部请求线程只读图片并调用 Provider。429、5xx、网络和超时按 Provider 上限退避重试，支持 Retry-After；其他 4xx 不重试。
-- 工作台显示完整图片组和当前值/建议值，支持筛选、字段选择、全部采用、拒绝、重分析、Luna/Provider 来源、过期警告、A/S/R/J/K/方向键及 IME 保护。
+- 工作台显示完整图片组和当前值/建议值，支持筛选、字段选择、全部采用、拒绝、重分析、来源筛选、过期警告、A/S/R/J/K/方向键及 IME 保护。
 - 第一版安全批量操作只自动采用未过期建议中的新增标签；覆盖标题/描述、删除标签和改模板必须逐项确认。
 
 ### 文案实验室与 AI 文案
+- 本地 Luna 批次导出与候选导入流程已退役。审核台仍可筛选和审核已有的 Luna 建议。
 
 ```text
 GET/POST/PATCH/DELETE /api/memes/{meme_id}/captions...

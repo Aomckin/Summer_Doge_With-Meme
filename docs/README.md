@@ -10,7 +10,6 @@
 | --- | --- |
 | [CODEBASE_STATUS.md](CODEBASE_STATUS.md) | 已落地功能、主要模块及调用链。 |
 | [PROJECT_PLAN.md](PROJECT_PLAN.md) | 长期路线与阶段进度。 |
-| [LUNA_TAGGING_WORKFLOW.md](LUNA_TAGGING_WORKFLOW.md) | 本地 Agent 元数据候选、校验与安全导入流程。 |
 
 ## 使用与集成指南 · guides/
 

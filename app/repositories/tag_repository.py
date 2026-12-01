@@ -133,7 +133,7 @@ class TagRepository:
         source: str = "codex",
         confidence: float | None = None,
     ) -> list[Tag]:
-        """Apply an already validated offline-maintenance tag delta."""
+        """Apply an already validated tag delta from metadata review."""
         remove_set = {self.normalize_name(name) for name in remove_names}
         if remove_set:
             meme.tag_links[:] = [

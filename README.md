@@ -323,7 +323,6 @@ scripts/             离线整理与维护脚本
 - [External API Documentation / 外部 API 文档](docs/guides/external-api.md)
 - [Permission Audit / 权限审计](docs/audits/PHASE3_PERMISSION_AUDIT.md)
 - [Public Deployment Audit / 公网部署审计](docs/audits/PHASE4_PUBLIC_DEPLOYMENT_AUDIT.md)
-- [Luna Tagging Workflow / Luna 标签整理工作流](docs/LUNA_TAGGING_WORKFLOW.md)
 
 ## License / 许可证
 

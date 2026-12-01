@@ -107,7 +107,7 @@ export class EnrichmentWorkbenchController {
     this.dialog.dataset.tab = tab;
     this.dialog.innerHTML = `
       <div class="settings-shell enrichment-shell">
-        <header class="settings-header"><div><p class="eyebrow">AI + LUNA · SAFE REVIEW</p><h2>元数据整理</h2>
+        <header class="settings-header"><div><h2>元数据整理</h2>
         <p>所有分析只生成建议，只有人工审核后才写入 Meme。</p></div>
         <button class="icon-button" type="button" data-close-enrichment aria-label="关闭">×</button></header>
         <nav class="enrichment-tabs"><button type="button" data-tab="jobs" class="button ${tab === "jobs" ? "button-primary" : "button-secondary"}">任务</button>
@@ -157,7 +157,7 @@ export class EnrichmentWorkbenchController {
     const item = this.suggestions[this.index];
     const meme = this.currentMeme?.id === item?.meme_id ? this.currentMeme : null;
     const filter = this.dialog.dataset.filter || "pending";
-    const filterOptions = [["all","全部"],["pending","待审核"],["high","高改动量"],["removals","包含删除标签"],["title","包含标题修改"],["template","包含模板变更"],["stale","过期建议"],["provider","Provider 来源"],["luna","Luna 来源"]];
+    const filterOptions = [["all","全部"],["pending","待审核"],["high","高改动量"],["removals","包含删除标签"],["title","包含标题修改"],["template","包含模板变更"],["stale","过期建议"],["provider","Provider 来源"],["luna","历史 Luna 建议"]];
     if (!item) return `<section><div class="enrichment-review-toolbar"><label>筛选<select data-review-filter>${filterOptions.map(([v,l]) => `<option value="${v}" ${filter===v?"selected":""}>${l}</option>`).join("")}</select></label><button type="button" class="button button-secondary" data-refresh-suggestions>刷新</button></div><p class="muted">没有符合条件的建议。</p></section>`;
     const templateName = this.templates.find(value => value.id === item.suggested_template_id)?.name ?? (item.suggested_template_id ? `#${item.suggested_template_id}` : "无变更");
     const field = (name: EnrichmentField, label: string, current: string, proposed: string | null) => proposed === null ? "" : `<label class="enrichment-field"><input type="checkbox" data-field="${name}" ${this.selected.has(name) ? "checked" : ""}><span><strong>${label}</strong><small>当前：${escapeHtml(current)}</small><b>建议：${escapeHtml(proposed)}</b></span></label>`;
@@ -168,7 +168,7 @@ export class EnrichmentWorkbenchController {
       <span>${this.index + 1} / ${this.suggestions.length}</span></div>
       ${item.stale || item.status === "stale" ? '<p class="notice warning">该建议生成后 Meme 已被修改，请重新分析或人工确认后继续。</p>' : ""}
       <div class="enrichment-review-grid"><div class="enrichment-images">${images}</div><div class="enrichment-fields">
-        <p><strong>来源：</strong>${item.source === "provider" ? "Provider" : item.source === "luna" ? "Luna" : "手动导入"} · ${escapeHtml(item.model_id_snapshot || "本地")}</p>
+        <p><strong>来源：</strong>${item.source === "provider" ? "Provider" : item.source === "luna" ? "Luna（历史）" : "手动导入"} · ${escapeHtml(item.model_id_snapshot || "本地")}</p>
         ${field("title","标题",meme?.title || "",item.suggested_title)}
         ${field("description","描述",meme?.description || "（空）",item.suggested_description)}
         ${field("add_tags","新增标签",meme?.tags.map(tag => tag.name).join("、") || "（无）",item.add_tags.length ? item.add_tags.map(tag => `+ ${tag}`).join("、") : null)}

@@ -62,17 +62,6 @@ def test_import_collection_service_without_semantic_index() -> None:
     assert_light_import("app.services.collection_service", "CollectionService")
 
 
-def test_tag_maintenance_does_not_import_semantic_index() -> None:
-    result = run_python(
-        "import sys; from scripts.tag_maintenance.importer import import_candidates; "
-        "bad=[name for name in "
-        "('numpy', 'app.services.semantic_index', 'app.ai.embedding_client', "
-        "'app.services.meme_service') if name in sys.modules]; print(bad)"
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "[]"
-
-
 def test_all_models_configure_mappers() -> None:
     result = run_python(
         "import app.models; from sqlalchemy.orm import configure_mappers; "
@@ -225,15 +214,3 @@ def test_semantic_index_detects_stale_generation(tmp_path: Path) -> None:
         dimension=1024,
     ) == []
     engine.dispose()
-
-
-def test_tagging_workflow_smoke() -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "scripts.tag_maintenance", "--help"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "Offline Meme Vault tag maintenance" in result.stdout

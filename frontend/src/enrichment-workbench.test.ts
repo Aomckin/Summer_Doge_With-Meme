@@ -76,6 +76,10 @@ describe("EnrichmentWorkbenchController", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }));
     await tick();
     expect(rejectSuggestion).toHaveBeenCalledWith(9);
+    await controller.openSuggestion({ ...suggestion, source: "luna", model_id_snapshot: null });
+    expect(dialog.textContent).toContain("Luna（历史）");
+    expect(dialog.querySelector('[data-review-filter] option[value="luna"]')?.textContent).toBe("历史 Luna 建议");
+    controller.destroy();
   });
 
   it("keeps job controls mounted while estimates and polling refresh", async () => {
